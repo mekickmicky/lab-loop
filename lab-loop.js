@@ -632,7 +632,9 @@
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
       .box{font:13px/1.5 system-ui,sans-serif;color:#eef;background:#141b28ee;border:1px solid #3a4d68;border-radius:8px;padding:8px 10px;width:256px;user-select:none}
-      .head{font-weight:600;cursor:move;margin-bottom:4px} label{display:flex;justify-content:space-between;align-items:center;padding:3px 0;cursor:pointer}
+      .head{display:flex;align-items:center;font-weight:600;cursor:move;margin-bottom:4px}
+      #fold{width:26px;height:22px;padding:0;font:inherit;line-height:1;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
+      #fold:hover{background:#2c3f60} #fold:focus-visible{outline:2px solid #8cf} label{display:flex;justify-content:space-between;align-items:center;padding:3px 0;cursor:pointer}
       input[type=checkbox]{width:34px;height:18px;appearance:none;background:#445;border-radius:9px;position:relative;cursor:pointer;margin:0}
       input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s}
       input[type=checkbox]:checked{background:#2a9d5c} input[type=checkbox]:checked::after{left:18px}
@@ -642,8 +644,10 @@
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
       .update:hover{background:#2c3f60} .update:focus-visible{outline:2px solid #8cf} .update.fresh{background:#2a9d5c;color:#fff}
       .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
-      .status{margin-top:4px;color:#9fd8ff;min-height:20px}</style>
-      <div class="box"><div class="head">🧬 Lab Loop</div>
+      .status{margin-top:4px;color:#9fd8ff;min-height:20px}
+      /* ย่อแล้วเหลือหัวแผงกับบรรทัดสถานะ จะได้ยังเห็น ⚠️ */
+      .small>:not(.head,.status){display:none!important}</style>
+      <div class="box" id="box"><div class="head"><span class="grow">🧬 Lab Loop</span><button type="button" id="fold"></button></div>
       <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
       <label>ลูกทีม<input type="checkbox" id="member"></label>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
@@ -684,6 +688,22 @@
       else document.dispatchEvent(new CustomEvent('labloop:open-update'));
     };
     document.dispatchEvent(new CustomEvent('labloop:hello'));
+    // ย่อแผง ทุกอย่างยังทำงานต่อ จำไว้ให้หลังรีเฟรช
+    const fold = (small) => {
+      get('box').classList.toggle('small', small);
+      get('fold').textContent = small ? '+' : '–';
+      get('fold').title = small ? 'ขยาย' : 'ย่อ';
+      get('fold').setAttribute('aria-label', get('fold').title);
+      get('fold').setAttribute('aria-expanded', String(!small));
+    };
+    try { fold(localStorage.getItem('labLoop.small') === '1'); } catch { fold(false); }
+    get('fold').onpointerdown = (e) => e.stopPropagation(); // ไม่ให้กลายเป็นการลากแผง
+    get('fold').onclick = (e) => {
+      const small = !get('box').classList.contains('small');
+      fold(small);
+      try { localStorage.setItem('labLoop.small', small ? '1' : '0'); } catch {}
+      e.currentTarget.blur();
+    };
     const head = root.querySelector('.head');
     head.onpointerdown = (e) => {
       const box = host.getBoundingClientRect();
