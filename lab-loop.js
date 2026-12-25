@@ -7,7 +7,6 @@
   // ---- ค่าที่ปรับได้ ----
   const CFG = {
     tickMs: 500,
-    autoCheckMs: 3000, // เช็คปุ่ม Auto ทุกกี่ ms
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
     descendRetryMs: 6000,
@@ -16,7 +15,9 @@
     reviveTurnMs: 3000, // คนถัดไปรอกี่ ms ก่อนชุบ กันทุกคนใช้สิทธิ์กับคนเดียวกัน
     reviveTryMs: 8000, // ให้เวลาเดินไปชุบ
     afterBossMs: 3000, // บอสตายแล้วรอก่อนเดินไปกล่อง
-    walkRetryMs: 2500, // ไม่ขยับนานเท่านี้ ให้คลิกมินิแมพใหม่
+    walkRetryMs: 2500, // ไม่ขยับนานเท่านี้ ให้คลิกมินิแมพใหม่ (ในเมือง)
+    tapMs: 1500, // ในดัน: แตะพื้นนำทางซ้ำห่างกันไม่เกินเท่านี้
+    tapStuckMs: 1000, // ในดัน: แตะแล้วไม่ขยับนานเท่านี้ ให้ลองทิศอื่น
     openHoldMs: 2500, // กดเปิดหีบแล้วหยุดนิ่งรอเกมตอบ
     chestReach: 60, // ระยะห่างจากกล่อง (พิกเซลในแมพ) ที่จะกด Space
     rewardWaitMs: 8000, // กล่องเปิดแล้วนานเท่านี้ยังไม่มีหน้าต่างรับของ ให้เตือน (ไม่ออกจากห้องเอง)
@@ -27,10 +28,12 @@
     claimSlowMs: 10000, // กดรับแล้วเด้งกลับหลายครั้ง (กระเป๋าเต็ม) เว้นระยะกดใหม่
     allDeadLeaveMs: 20000, // ตายหมดทั้งตี้ ไม่มีใครชุบได้
     allDeadReviveMs: 2000, // ตายครบทุกคนแล้วรอเท่านี้ ทุกตัวจะได้กดเกิดพร้อมกัน
+    wipeLimit: 3, // toggle ออกเมื่อตายหมดตี้: ครบกี่ครั้งในรอบเดียวจึงออก
     skillRange: 185, // Sanctity of Life ใช้ได้ในระยะ 200
     skillRetryMs: 1000, // กดสกิลชุบซ้ำ คูลดาวน์ให้เกมคุมเอง
     skillGiveUpMs: 20000, // กดต่อเนื่องนานเท่านี้ยังไม่ติด (นานกว่าคูลดาวน์ของเกม) แปลว่าติดอย่างอื่น
-    skillStuckMs: 12000, // เดินไปชุบแต่ไม่ใกล้ขึ้นเลยนานเท่านี้ ถือว่าไปไม่ถึง
+    skillStuckMs: 20000, // เดินไปชุบแต่ไม่ใกล้ขึ้นเลยนานเท่านี้ ถือว่าไปไม่ถึง
+    detourMs: 60000, // ให้เวลาเดินอ้อมไปชุบนานสุดเท่านี้
     skillPauseMs: 10000, // ชุบคนไหนไม่ติดหรือเดินไปไม่ถึง ข้ามคนนั้นนานเท่านี้
     npcRange: 380, // เกมให้คุยกับดร.เวกาได้ในระยะ 420
   };
@@ -45,7 +48,32 @@
   let socket = null;
   let heardAt = 0; // เวลาที่ได้ข้อความล่าสุดจากเกม ใช้ดูว่ายังต่อกับเซิร์ฟเวอร์อยู่
   const partyAt = new Map(); // ตำแหน่งของคนในปาร์ตี้
+  // ทางที่คนในปาร์ตี้เดินผ่านมาแล้วในชั้นนี้ เดินได้แน่นอน ใช้หาทางอ้อมกำแพง (ช่องละ 64 พิกเซล)
+  const trail = { floor: 0, links: new Map(), last: new Map() };
+  const track = (id, x, y) => {
+    const floor = self.depths ? self.depths.floor || 1 : 0;
+    if (trail.floor !== floor) { trail.floor = floor; trail.links.clear(); trail.last.clear(); }
+    if (!floor || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const cell = [Math.floor(x / 64), Math.floor(y / 64)];
+    const key = cell.join();
+    const from = trail.last.get(id);
+    trail.last.set(id, key);
+    if (!trail.links.has(key)) trail.links.set(key, new Set());
+    if (!from || from === key) return;
+    const [fx, fy] = from.split(',').map(Number);
+    if (Math.max(Math.abs(fx - cell[0]), Math.abs(fy - cell[1])) > 4) return; // กระโดดไกล คือวาร์ป ไม่ใช่ทางเดิน
+    trail.links.get(from)?.add(key); trail.links.get(key).add(from);
+  };
   const heal = { count: 0, revives: null }; // จำนวนที่ตัวนี้ชุบในรอบนี้
+  const wipes = { count: 0, down: false }; // ตายหมดทั้งตี้กี่ครั้งในรอบนี้
+  // นับจากข้อความของเกมโดยตรง บางตัวกดเกิดทันที ถ้ารอเช็คเป็นรอบอาจไม่ทันเห็นว่าตายครบ
+  const countWipe = () => {
+    const inside = (self.depths?.members || []).filter((m) => m.here);
+    if (!inside.length) return;
+    const down = inside.every((m) => m.dead || m.hp === 0);
+    if (down && !wipes.down) wipes.count += 1;
+    wipes.down = down;
+  };
   const onMessage = (ws, data) => {
     if (ws === socket) heardAt = Date.now();
     if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows)"/.test(data)) return;
@@ -55,6 +83,8 @@
     if (msg.partyRows?.reset) partyAt.clear();
     for (const m of [...(msg.party?.members || []), ...(msg.partyRows?.members || [])]) {
       if (m?.id) partyAt.set(m.id, { ...partyAt.get(m.id), ...(Number.isFinite(m.x) && { x: m.x }), ...(Number.isFinite(m.y) && { y: m.y }) });
+      const at = m?.id && partyAt.get(m.id);
+      if (at) track(m.id, at.x, at.y);
     }
     // เกมเริ่มคูลดาวน์สกิลชุบเมื่อร่ายสำเร็จเท่านั้น
     if (msg.cdRows?.set?.divineprotection) heal.count += 1;
@@ -67,6 +97,7 @@
     const left = self.depths?.revives;
     if (Number.isFinite(left)) { if (heal.revives !== null && left < heal.revives) heal.count += heal.revives - left; heal.revives = left; }
     for (const key of msg.unset || []) delete self[key];
+    if (msg.self?.depths) countWipe();
   };
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = new Proxy(NativeWebSocket, {
@@ -152,9 +183,128 @@
     return true;
   };
 
+  // แตะพื้นในจอเกมขณะ Auto เปิดอยู่: ตัวละครเดินไปจุดนั้นโดยบอทไม่หยุด แล้วบอทตีต่อเอง
+  // (มินิแมพใช้ในดันไม่ได้ เพราะเกมปิด Auto ทุกครั้งที่คลิก)
+  const gameCanvas = () => document.querySelector('#game canvas');
+  // กี่พิกเซลบนจอต่อ 1 พิกเซลในแมพ คิดแบบเดียวกับกล้องของเกม
+  const cameraScale = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const short = Math.min(innerWidth, innerHeight) * ratio;
+    let normal = Math.max(1, Math.floor(short / 320));
+    if (Math.abs(short / (normal + 1) - 320) < Math.abs(short / normal - 320)) normal += 1;
+    let view = NaN;
+    try { view = Number(localStorage.getItem('pixelrpg.view-height')) || NaN; } catch {}
+    let level = normal;
+    if (view > 0) {
+      for (let n = 1; n <= normal + 1; n += 1) {
+        if (n > normal && short / n < 200) break;
+        if (Math.abs(short / n - view) < Math.abs(short / level - view)) level = n;
+      }
+    }
+    return level / ratio;
+  };
+  const lockButton = () => document.getElementById('auto-lock');
+  const isLocked = () => !!lockButton()?.classList.contains('locked');
+  const flipLock = () => {
+    const button = lockButton();
+    const before = isLocked();
+    button.click();
+    if (isLocked() !== before) return;
+    for (const type of ['pointerdown', 'pointerup']) button.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, isPrimary: true }));
+  };
+  const tapGround = (dx, dy) => {
+    const canvas = gameCanvas();
+    const rect = canvas.getBoundingClientRect();
+    const scale = cameraScale();
+    const at = {
+      bubbles: true, cancelable: true, view: window, button: 0, pointerType: 'mouse', isPrimary: true,
+      clientX: rect.left + rect.width / 2 + dx * scale, clientY: rect.top + rect.height / 2 + dy * scale,
+    };
+    // ล็อกบอทอยู่ เกมไม่รับการแตะพื้น ปลดชั่วครู่แล้วล็อกคืนทันที
+    const locked = isLocked();
+    if (locked) flipLock();
+    canvas.dispatchEvent(new PointerEvent('mousedown', { ...at, buttons: 1 }));
+    canvas.dispatchEvent(new PointerEvent('pointerup', at));
+    canvas.dispatchEvent(new PointerEvent('mouseup', at));
+    if (locked && !isLocked()) flipLock();
+  };
+  // จุดที่ห้ามแตะ: โดนตัวเพื่อนหรือหีบ เกมจะนับว่าเลือกคนหรือเปิดหีบแทนการเดิน
+  const onSomething = (x, y) => {
+    for (const [id, at] of partyAt) if (id !== self.id && Math.abs(x - at.x) < 50 && y > at.y - 110 && y < at.y + 40) return true;
+    return (self.depths?.chests || []).some((c) => Math.abs(x - c.x) <= 56 && y >= c.y - 104 && y <= c.y + 40);
+  };
+  // หาทางตามรอยเท้าของปาร์ตี้ คืนลำดับจุดจากตัวเราไปถึงเป้าหมาย
+  const trailTo = (me, target) => {
+    const center = (key) => { const [x, y] = key.split(',').map(Number); return { x: x * 64 + 32, y: y * 64 + 32 }; };
+    const from = new Map();
+    const queue = [...trail.links.keys()].filter((key) => dist(center(key), me) < 110);
+    for (const key of queue) from.set(key, null);
+    for (let i = 0; i < queue.length; i += 1) {
+      const key = queue[i];
+      if (dist(center(key), target) < 160) {
+        const path = [];
+        for (let k = key; k; k = from.get(k)) path.unshift(center(k));
+        return path;
+      }
+      const [x, y] = key.split(',').map(Number);
+      const near = [];
+      for (let ax = -1; ax <= 1; ax += 1) for (let ay = -1; ay <= 1; ay += 1) near.push(`${x + ax},${y + ay}`);
+      for (const next of [...trail.links.get(key), ...near]) if (trail.links.has(next) && !from.has(next)) { from.set(next, key); queue.push(next); }
+    }
+    return null;
+  };
+  const TURNS = [0, 40, -40, 80, -80, 125, -125];
+  const tapWalk = (target, name) => {
+    const now = Date.now();
+    const me = position();
+    if (!me || !gameCanvas()) return;
+    const key = `tap:${name}`; // เป้าหมายขยับได้เล็กน้อยตามฝั่งที่เรายืน จึงจำด้วยชื่อ
+    if (walk?.key !== key) walk = { key, at: 0, movedAt: now, x: me.x, y: me.y, best: Infinity, tries: 0, goal: null, trail: false };
+    if (me.x !== walk.x || me.y !== walk.y) { walk.x = me.x; walk.y = me.y; walk.movedAt = now; }
+    const away = dist(me, target);
+    if (away < walk.best - 48) { walk.best = away; if (!walk.trail) walk.tries = 0; }
+    const stuck = now - Math.max(walk.movedAt, walk.at) >= CFG.tapStuckMs;
+    if (walk.goal && !stuck && now - walk.at < CFG.tapMs && dist(me, walk.goal) > 64) return;
+    if (stuck && walk.goal) walk.tries += 1;
+    else if (walk.tries) walk.tries = Math.max(0, walk.tries - 2); // เลี้ยวหลบมาแล้ว ค่อยๆ หันกลับไปหาเป้าหมาย
+    if ($('#mm-btn-mount')?.classList.contains('active')) press('sit', 'KeyR'); // นั่งอยู่ เกมไม่ยอมให้เดิน
+    // แตะได้เฉพาะพื้นที่เห็นในจอ
+    const rect = gameCanvas().getBoundingClientRect();
+    const scale = cameraScale();
+    const halfX = rect.width / scale / 2 * 0.8;
+    const halfY = rect.height / scale / 2 * 0.8;
+    const inView = (point) => Math.abs(point.x - me.x) <= halfX && Math.abs(point.y - me.y) <= halfY;
+    // เดินตรงไปแล้วติดกำแพง ให้ตามรอยเท้าของปาร์ตี้แทน
+    let next = target;
+    if (walk.tries || walk.trail) {
+      const path = trailTo(me, target);
+      if (path && !walk.trail) walk.tries = 0;
+      walk.trail = !!path;
+      const seen = (path || []).findIndex((point) => !inView(point));
+      if (seen > 0) next = path[seen - 1]; // เดินทีละช่วงเท่าที่เห็นในจอ
+      else if (path) next = dist(me, path.at(-1)) > 64 ? path.at(-1) : target;
+    }
+    const dx = next.x - me.x;
+    const dy = next.y - me.y;
+    const fit = Math.min(1, halfX / Math.abs(dx || 1), halfY / Math.abs(dy || 1));
+    for (let i = 0; i < TURNS.length; i += 1) {
+      const turn = TURNS[(walk.tries + i) % TURNS.length] * Math.PI / 180;
+      let x = (dx * Math.cos(turn) - dy * Math.sin(turn)) * fit;
+      let y = (dx * Math.sin(turn) + dy * Math.cos(turn)) * fit;
+      const cut = Math.min(1, halfX / Math.abs(x || 1), halfY / Math.abs(y || 1));
+      x *= cut; y *= cut;
+      if (onSomething(me.x + x, me.y + y)) continue;
+      tapGround(x, y);
+      walk.at = now; walk.goal = { x: me.x + x, y: me.y + y };
+      if (isAuto()) return;
+      setAuto(true); // แตะโดนของที่ไม่ใช่พื้น เกมปิด Auto ให้เปิดคืนทันทีแล้วลองจุดอื่น
+    }
+  };
+
   let walk = null;
   const OFFSETS = [[0, 0], [0, 48], [-48, 0], [48, 0], [0, -48]];
-  const walkTo = (map, target) => {
+  const walkTo = (map, target, name) => {
+    if (map === LAB) { tapWalk(target, name); return; }
     const now = Date.now();
     const me = position();
     if (!me) return;
@@ -174,7 +324,7 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'healer', 'payRevive', 'floorOne'];
+  const SWITCHES = ['priest', 'healer', 'payRevive', 'wipeLeave', 'floorOne'];
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
@@ -195,7 +345,12 @@
   let leftLabAt = 0;
   const townStep = (opt) => {
     run = newRun();
-    if (self.deadUntil) return 'ตายอยู่ใน Neon Sprawl กดเกิดเองก่อน';
+    if (self.deadUntil) {
+      // ออกจากห้องตอนล้มแล้วยังไม่ฟื้น กดกลับเมืองให้ รอบใหม่จะได้เริ่มได้
+      const home = document.getElementById('revive-button');
+      if (opt.wipeLeave && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
+      return 'ตายอยู่ใน Neon Sprawl กดเกิดก่อน';
+    }
     if (isAuto()) setAuto(false); // กันเดินหนี NPC
     const yes = document.getElementById('lr-yes');
     if (ready(yes)) { if (due('ready', 1000)) yes.click(); return 'กดพร้อมแล้ว'; }
@@ -252,8 +407,13 @@
     return at < 0 ? 3 : at;
   };
 
+  // จุดยืนข้างคนที่ล้ม ฝั่งที่เรายืนอยู่
+  const beside = (me, there, gap) => {
+    const away = dist(me, there) || 1;
+    return { x: there.x + (me.x - there.x) / away * gap, y: there.y + (me.y - there.y) / away * gap };
+  };
+
   // พระชุบ: เฝ้าดูคนในปาร์ตี้ ใครล้มก็เดินไปหาแล้วกดปุ่ม ✚ ในรายชื่อปาร์ตี้ (เลือกคนนั้นและร่าย Sanctity of Life)
-  let healStoppedAuto = false;
   const healStep = () => {
     const now = Date.now();
     const row = (id) => [...document.querySelectorAll('#party-panel .party-member[data-pick]')].find((el) => el.dataset.pick === id);
@@ -267,7 +427,7 @@
     // พระอีกคนอาจกำลังลุกเอง รอดูก่อน
     const id = ids.filter((each) => now - (run.skipped[each] ?? -Infinity) >= CFG.skillPauseMs && (!isCleric(each) || now - run.fallen[each] >= CFG.reviveDelayMs)).sort((a, b) => reviveRank(a) - reviveRank(b))[0];
     if (!id) { run.skill = null; return ''; }
-    if (run.skill?.id !== id) { run.skill = { id, at: now, best: Infinity, casts: 0, castAt: 0, firstAt: 0 }; walk = null; }
+    if (run.skill?.id !== id) { run.skill = { id, at: now, since: now, best: Infinity, casts: 0, castAt: 0, firstAt: 0 }; walk = null; }
     const pause = () => { run.skipped[id] = now; run.skill = null; walk = null; return ''; };
     const name = members.get(id)?.name || 'เพื่อน';
     // เลือกคนนี้ค้างไว้ในรายชื่อปาร์ตี้
@@ -277,13 +437,13 @@
     if (me && Number.isFinite(there?.x) && Number.isFinite(there?.y) && dist(me, there) > CFG.skillRange) {
       const away = dist(me, there);
       if (away < run.skill.best - 32) { run.skill.best = away; run.skill.at = now; }
+      // กำลังอ้อมกำแพงตามรอยเท้าปาร์ตี้ ระยะตรงอาจไกลขึ้นชั่วคราว
+      if (walk?.trail && now - walk.movedAt < 2000 && now - run.skill.since < CFG.detourMs) run.skill.at = now;
       if (now - run.skill.at > CFG.skillStuckMs) return pause();
-      if (isAuto()) { setAuto(false); healStoppedAuto = true; }
-      walkTo(LAB, there);
+      walkTo(LAB, beside(me, there, 120), id);
       return `พระชุบ: เดินไปหา ${name}`;
     }
     run.skill.at = now;
-    if (isAuto()) { setAuto(false); healStoppedAuto = true; } // ไม่ให้ Auto พาเดินออกไป
     run.skill.firstAt ||= now;
     if (now - run.skill.firstAt > CFG.skillGiveUpMs) return pause();
     if (now - run.skill.castAt >= CFG.skillRetryMs) {
@@ -316,8 +476,11 @@
     if (!target || target.disabled) { run.reviving = null; return ''; }
     const id = target.dataset.revive;
     if (!run.reviving) { run.reviving = { id, at: now }; last[`revive:${id}`] = now; walk = null; }
-    if (isAuto()) setAuto(false); // Auto จะแย่งเดินไปหามอนแทน
-    if (due('reviveClick', 2000)) target.click(); // อยู่ไกล เกมจะเดินไปหาแล้วชุบเอง
+    if (due('reviveClick', 2000)) target.click(); // เกมจำไว้ พอเข้าใกล้พอแล้วจะชุบให้เอง
+    // Auto เปิดอยู่จะแย่งเดินไปหามอน จึงแตะพื้นพาเดินไปเอง
+    const me = position();
+    const there = partyAt.get(id);
+    if (me && Number.isFinite(there?.x) && Number.isFinite(there?.y) && dist(me, there) > 80) walkTo(LAB, { x: there.x + (me.x < there.x ? -60 : 60), y: there.y }, id);
     return 'กำลังชุบเพื่อน';
   };
 
@@ -330,6 +493,7 @@
 
   // กดเกิดจุดเดิม เสีย Silver ของตัวเองทุกครั้ง พระกดทุกครั้งที่ตาย คนอื่นกดเมื่อตายหมดทั้งตี้
   let selfRevives = 0;
+  let autoBack = false; // เปิด Auto อยู่ก่อนกดเกิด เกมจะปิดให้เอง ลุกแล้วต้องเปิดคืน
   let wipedAt = 0;
   const selfReviveStep = (opt) => {
     // ตายครบแล้วจำไว้จนกว่าจะลุก ไม่งั้นพอมีคนลุกก่อน ตัวที่เหลือจะไม่กดตาม
@@ -340,13 +504,28 @@
     const button = document.getElementById('revive-here-button');
     // หน้าต่างอาจถูกพับอยู่ จึงดูแค่ว่าเกมเปิดหน้าต่างและปุ่มไว้หรือไม่
     if (!shown(box) || !button || button.hidden || button.disabled) { if (!shown(box)) selfRevives = 0; return ''; }
-    if (due('selfRevive', CFG.selfReviveRetryMs)) { selfRevives += 1; button.click(); }
+    if (due('selfRevive', CFG.selfReviveRetryMs)) { selfRevives += 1; autoBack ||= isAuto(); button.click(); }
     return selfRevives > 3 ? '⚠️ กดเกิดจุดเดิมแล้วไม่ฟื้น Silver อาจไม่พอ' : (opt.priest ? 'พระ: กดเกิดจุดเดิม' : 'ตายหมดทั้งตี้ กดเกิดด้วยเงินตัวเอง');
+  };
+
+  // ในดัน Auto ต้องเปิดตลอด เกมปิดเองเมื่อเปิดหน้าต่างหีบและเมื่อกดเกิดจุดเดิม จึงเช็คทุกรอบแล้วเปิดคืน
+  // ยกเว้นช่วงเปิดหีบที่เกมบังคับให้ยืนนิ่ง ถ้าเปิดตอนนั้นบอทอาจเดินแล้วหีบไม่เปิด
+  // ถ้าเปิดแล้วเกมปิดซ้ำติดๆ กัน (เช่น อาวุธพัง) ให้เว้นห่างขึ้น ปุ่มจะได้ไม่กะพริบ
+  let autoOnAt = 0;
+  let autoDrops = 0;
+  const keepAuto = () => {
+    if (isAuto()) { if (Date.now() - autoOnAt > 5000) autoDrops = 0; return; }
+    if (self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
+    if (shown(document.getElementById('depths-chest'))) return;
+    if (autoDrops >= 3 && Date.now() - autoOnAt < 5000) return;
+    autoDrops += 1; autoOnAt = Date.now();
+    setAuto(true);
   };
 
   const labStep = (opt) => {
     const now = Date.now();
     const depths = self.depths;
+    keepAuto();
 
     const claim = document.getElementById('chest-reward-claim');
     if (ready(claim)) {
@@ -366,12 +545,20 @@
     const upstairs = bossChest();
     if (opt.floorOne && depths?.floor === 2 && (!upstairs || upstairs.locked)) {
       run.floorTwoAt ||= now;
-      if (isAuto()) setAuto(false);
       if (!run.floorOneClaimedAt && now - run.floorTwoAt < CFG.floorOneNoRewardMs) return 'ลงแค่ชั้น 1: รอรับของ';
       const wait = run.floorOneClaimedAt ? CFG.floorOneLeaveMs - (now - run.floorOneClaimedAt) : 0;
       if (wait > 0) return `ลงแค่ชั้น 1: ออกใน ${Math.ceil(wait / 1000)} วิ`;
       leave();
       return 'ลงแค่ชั้น 1: ออกจากห้อง';
+    }
+
+    // ตายหมดตี้ครบจำนวน ออกเลยโดยไม่จ่ายเงินเกิด ยกเว้นบอสตายแล้วแต่ยังไม่ได้รับของหีบชั้น 2
+    if (opt.wipeLeave && wipes.count >= CFG.wipeLimit) {
+      const chest = bossChest();
+      if (!chest || chest.locked || chest.spent || run.claimedAt) {
+        leave();
+        return `ตายหมดตี้ครบ ${CFG.wipeLimit} ครั้ง ออกจากห้อง`;
+      }
     }
 
     const rising = selfReviveStep(opt);
@@ -422,18 +609,16 @@
       if (now - run.chestSeenAt >= CFG.afterBossMs) {
         const open = document.getElementById('depths-chest-open');
         if (ready(open)) { last.open = run.openClickedAt = now; open.click(); return 'กดเปิดหีบ'; }
-        if (isAuto()) setAuto(false);
         const me = position();
         if (!me) return 'รอพิกัดตัวละคร';
         const away = dist(me, boss);
-        if (away <= CFG.chestReach && due('space', 1500)) press('action', 'Space');
+        if (away <= CFG.chestReach && due('space', 1500)) { press('action', 'Space'); return 'กด Space ที่หีบชั้น 2'; }
         // กด Space แล้วยังไม่ขึ้นหน้าต่าง ก็ขยับเข้าใกล้ต่อ
-        walkTo(LAB, boss);
+        walkTo(LAB, { x: boss.x, y: boss.y + 44 }, 'chest'); // หน้าหีบ แตะโดนตัวหีบเกมจะไม่เดิน
         return `เดินไปหีบชั้น 2 (อีก ${Math.round(away / 32)} ช่อง)`;
       }
     }
 
-    if (due('auto', CFG.autoCheckMs) && !isAuto()) setAuto(true);
     return `กำลังตีชั้น ${floor}${opt.healer ? healWarning() : ''}`;
   };
 
@@ -462,6 +647,7 @@
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label>ตายหมดตี้ จ่ายเงินเกิดเอง<input type="checkbox" id="payRevive"></label>
+      <label title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"><span class="grow">ตายหมดตี้ครบ 3 ครั้ง ออก</span><b class="count" id="wipeCount"></b><input type="checkbox" id="wipeLeave"></label>
       <label>ลงแค่ชั้น 1<input type="checkbox" id="floorOne"></label>
       <label id="sizeRow">เข้าเมื่อครบ (คน)<input type="number" id="size" min="1" max="6"></label>
       <div class="status" id="status"></div>
@@ -517,6 +703,7 @@
     for (const role of ['leader', 'member']) { get(role).checked = opt.role === role; get(role).disabled = !self.id; }
     for (const name of SWITCHES) { get(name).checked = opt[name]; get(name).disabled = !self.id; }
     get('healCount').textContent = String(heal.count);
+    get('wipeCount').textContent = String(wipes.count);
     get('sizeRow').style.display = opt.role === 'leader' ? '' : 'none';
     if (root.activeElement !== get('size')) get('size').value = opt.size;
     if (status !== undefined && get('status').textContent !== status) get('status').textContent = status;
@@ -528,15 +715,16 @@
     const here = area();
     if (here === LAB || here === TOWN) {
       if (here === TOWN && lastPlace === LAB) leftLabAt = Date.now();
-      if (here === LAB && lastPlace !== LAB) { run = newRun(); heal.count = 0; heal.revives = self.depths?.revives ?? null; }
+      if (here === LAB && lastPlace !== LAB) { run = newRun(); wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
       lastPlace = here;
     }
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
+    if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
     if (!opt.role && (opt.priest || opt.payRevive || opt.healer)) {
       if (here !== LAB) return 'รอเข้าห้องแล็บ (ยังไม่เลือกหัวหน้าหรือลูกทีม)';
+      if (autoBack && !self.deadUntil) { autoBack = false; setAuto(true); }
       const status = selfReviveStep(opt) || (opt.healer && !self.deadUntil && healStep());
       if (status) return status;
-      if (healStoppedAuto && !self.deadUntil) { healStoppedAuto = false; setAuto(true); } // ชุบเสร็จ เปิด Auto คืน
       return `เฝ้าดูอยู่ในห้องแล็บ (ยังไม่เลือกหัวหน้าหรือลูกทีม)${opt.healer ? healWarning() : ''}`;
     }
     if (!opt.role) return 'ปิดอยู่ เลือกหัวหน้าหรือลูกทีมเพื่อเริ่ม';

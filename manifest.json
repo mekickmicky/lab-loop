@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lab Loop",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "ลงดันห้องทดลองโคลนนิ่งวนอัตโนมัติ (Lumivara Online)",
   "minimum_chrome_version": "111",
   "background": { "service_worker": "background.js", "type": "module" },
