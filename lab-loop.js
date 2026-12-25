@@ -7,6 +7,7 @@
   // ---- ค่าที่ปรับได้ ----
   const CFG = {
     tickMs: 500,
+    autoCheckMs: 3000, // toggle เช็ค Auto: กดเปิดห่างกันอย่างน้อยเท่านี้
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
     descendRetryMs: 6000,
@@ -28,7 +29,7 @@
     claimSlowMs: 10000, // กดรับแล้วเด้งกลับหลายครั้ง (กระเป๋าเต็ม) เว้นระยะกดใหม่
     allDeadLeaveMs: 20000, // ตายหมดทั้งตี้ ไม่มีใครชุบได้
     allDeadReviveMs: 2000, // ตายครบทุกคนแล้วรอเท่านี้ ทุกตัวจะได้กดเกิดพร้อมกัน
-    wipeLimit: 3, // toggle ออกเมื่อตายหมดตี้: ครบกี่ครั้งในรอบเดียวจึงออก
+    wipeLimit: 10, // toggle ออกเมื่อตายหมดตี้: ค่าเริ่มต้นของช่องจำนวนครั้งในแผง
     skillRange: 185, // Sanctity of Life ใช้ได้ในระยะ 200
     skillRetryMs: 1000, // กดสกิลชุบซ้ำ คูลดาวน์ให้เกมคุมเอง
     skillGiveUpMs: 20000, // กดต่อเนื่องนานเท่านี้ยังไม่ติด (นานกว่าคูลดาวน์ของเกม) แปลว่าติดอย่างอื่น
@@ -287,6 +288,7 @@
     const dx = next.x - me.x;
     const dy = next.y - me.y;
     const fit = Math.min(1, halfX / Math.abs(dx || 1), halfY / Math.abs(dy || 1));
+    const before = isAuto();
     for (let i = 0; i < TURNS.length; i += 1) {
       const turn = TURNS[(walk.tries + i) % TURNS.length] * Math.PI / 180;
       let x = (dx * Math.cos(turn) - dy * Math.sin(turn)) * fit;
@@ -296,8 +298,10 @@
       if (onSomething(me.x + x, me.y + y)) continue;
       tapGround(x, y);
       walk.at = now; walk.goal = { x: me.x + x, y: me.y + y };
-      if (isAuto()) return;
-      setAuto(true); // แตะโดนของที่ไม่ใช่พื้น เกมปิด Auto ให้เปิดคืนทันทีแล้วลองจุดอื่น
+      if (isAuto() === before) return;
+      // แตะโดนของที่ไม่ใช่พื้น เกมปิด Auto รอบหน้าลองทิศอื่น ส่วน Auto ให้ toggle เช็ค Auto เปิดคืน
+      walk.tries += 1;
+      return;
     }
   };
 
@@ -324,19 +328,22 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'healer', 'payRevive', 'wipeLeave', 'floorOne'];
+  const SWITCHES = ['priest', 'healer', 'wipeLeave', 'floorOne'];
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
     const role = saved.role ?? (saved.on ? (saved.leader ? 'leader' : 'member') : '');
-    const opt = { role, size: saved.size ?? 6 };
+    const opt = { role, size: saved.size ?? 6, wipeLimit: saved.wipeLimit ?? CFG.wipeLimit };
     for (const name of SWITCHES) opt[name] = saved[name] === true;
+    opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
+    // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
+    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => opt[name]));
     return opt;
   };
   const save = (patch) => {
     if (!self.id) return;
     const all = readAll();
-    all[self.id] = { ...settings(), ...patch };
+    all[self.id] = { ...settings(), checkAuto: all[self.id]?.checkAuto, ...patch };
     try { localStorage.setItem(STORE, JSON.stringify(all)); } catch {}
   };
 
@@ -493,7 +500,6 @@
 
   // กดเกิดจุดเดิม เสีย Silver ของตัวเองทุกครั้ง พระกดทุกครั้งที่ตาย คนอื่นกดเมื่อตายหมดทั้งตี้
   let selfRevives = 0;
-  let autoBack = false; // เปิด Auto อยู่ก่อนกดเกิด เกมจะปิดให้เอง ลุกแล้วต้องเปิดคืน
   let wipedAt = 0;
   const selfReviveStep = (opt) => {
     // ตายครบแล้วจำไว้จนกว่าจะลุก ไม่งั้นพอมีคนลุกก่อน ตัวที่เหลือจะไม่กดตาม
@@ -504,28 +510,22 @@
     const button = document.getElementById('revive-here-button');
     // หน้าต่างอาจถูกพับอยู่ จึงดูแค่ว่าเกมเปิดหน้าต่างและปุ่มไว้หรือไม่
     if (!shown(box) || !button || button.hidden || button.disabled) { if (!shown(box)) selfRevives = 0; return ''; }
-    if (due('selfRevive', CFG.selfReviveRetryMs)) { selfRevives += 1; autoBack ||= isAuto(); button.click(); }
+    if (due('selfRevive', CFG.selfReviveRetryMs)) { selfRevives += 1; button.click(); }
     return selfRevives > 3 ? '⚠️ กดเกิดจุดเดิมแล้วไม่ฟื้น Silver อาจไม่พอ' : (opt.priest ? 'พระ: กดเกิดจุดเดิม' : 'ตายหมดทั้งตี้ กดเกิดด้วยเงินตัวเอง');
   };
 
-  // ในดัน Auto ต้องเปิดตลอด เกมปิดเองเมื่อเปิดหน้าต่างหีบและเมื่อกดเกิดจุดเดิม จึงเช็คทุกรอบแล้วเปิดคืน
+  // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
+  // เกมปิดเองเมื่อเปิดหน้าต่างหีบ กดเกิดจุดเดิม หรือแตะโดนของที่ไม่ใช่พื้น
   // ยกเว้นช่วงเปิดหีบที่เกมบังคับให้ยืนนิ่ง ถ้าเปิดตอนนั้นบอทอาจเดินแล้วหีบไม่เปิด
-  // ถ้าเปิดแล้วเกมปิดซ้ำติดๆ กัน (เช่น อาวุธพัง) ให้เว้นห่างขึ้น ปุ่มจะได้ไม่กะพริบ
-  let autoOnAt = 0;
-  let autoDrops = 0;
-  const keepAuto = () => {
-    if (isAuto()) { if (Date.now() - autoOnAt > 5000) autoDrops = 0; return; }
-    if (self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
+  const checkAuto = () => {
+    if (isAuto() || self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
     if (shown(document.getElementById('depths-chest'))) return;
-    if (autoDrops >= 3 && Date.now() - autoOnAt < 5000) return;
-    autoDrops += 1; autoOnAt = Date.now();
-    setAuto(true);
+    if (due('auto', CFG.autoCheckMs)) setAuto(true);
   };
 
   const labStep = (opt) => {
     const now = Date.now();
     const depths = self.depths;
-    keepAuto();
 
     const claim = document.getElementById('chest-reward-claim');
     if (ready(claim)) {
@@ -553,11 +553,11 @@
     }
 
     // ตายหมดตี้ครบจำนวน ออกเลยโดยไม่จ่ายเงินเกิด ยกเว้นบอสตายแล้วแต่ยังไม่ได้รับของหีบชั้น 2
-    if (opt.wipeLeave && wipes.count >= CFG.wipeLimit) {
+    if (opt.wipeLeave && wipes.count >= opt.wipeLimit) {
       const chest = bossChest();
       if (!chest || chest.locked || chest.spent || run.claimedAt) {
         leave();
-        return `ตายหมดตี้ครบ ${CFG.wipeLimit} ครั้ง ออกจากห้อง`;
+        return `ตายหมดตี้ครบ ${opt.wipeLimit} ครั้ง ออกจากห้อง`;
       }
     }
 
@@ -631,23 +631,26 @@
     host.style.cssText = `position:fixed;z-index:2147483000;left:${at?.x ?? 12}px;top:${at?.y ?? 220}px`;
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
-      .box{font:13px/1.5 system-ui,sans-serif;color:#eef;background:#141b28ee;border:1px solid #3a4d68;border-radius:8px;padding:8px 10px;width:230px;user-select:none}
+      .box{font:13px/1.5 system-ui,sans-serif;color:#eef;background:#141b28ee;border:1px solid #3a4d68;border-radius:8px;padding:8px 10px;width:256px;user-select:none}
       .head{font-weight:600;cursor:move;margin-bottom:4px} label{display:flex;justify-content:space-between;align-items:center;padding:3px 0;cursor:pointer}
       input[type=checkbox]{width:34px;height:18px;appearance:none;background:#445;border-radius:9px;position:relative;cursor:pointer;margin:0}
       input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s}
       input[type=checkbox]:checked{background:#2a9d5c} input[type=checkbox]:checked::after{left:18px}
       input[type=checkbox]:focus-visible{outline:2px solid #8cf} input[type=number]{width:44px;background:#0c111b;color:#eef;border:1px solid #3a4d68;border-radius:4px}
+      #wipeLimit{width:36px}
       .grow{flex:1} .count{margin-right:8px;color:#ffd86b;font-variant-numeric:tabular-nums}
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
       .update:hover{background:#2c3f60} .update:focus-visible{outline:2px solid #8cf} .update.fresh{background:#2a9d5c;color:#fff}
+      .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
       .status{margin-top:4px;color:#9fd8ff;min-height:20px}</style>
       <div class="box"><div class="head">🧬 Lab Loop</div>
       <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
       <label>ลูกทีม<input type="checkbox" id="member"></label>
+      <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
+      <label title="ในห้องแล็บ Auto ดับเมื่อไรเปิดคืนให้ ปิด toggle นี้คือไม่กดปุ่ม Auto ในห้องแล็บเลย">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
-      <label>ตายหมดตี้ จ่ายเงินเกิดเอง<input type="checkbox" id="payRevive"></label>
-      <label title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"><span class="grow">ตายหมดตี้ครบ 3 ครั้ง ออก</span><b class="count" id="wipeCount"></b><input type="checkbox" id="wipeLeave"></label>
+      <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       <label>ลงแค่ชั้น 1<input type="checkbox" id="floorOne"></label>
       <label id="sizeRow">เข้าเมื่อครบ (คน)<input type="number" id="size" min="1" max="6"></label>
       <div class="status" id="status"></div>
@@ -664,7 +667,8 @@
         e.target.blur(); render();
       };
     }
-    for (const name of SWITCHES) get(name).onchange = (e) => { save({ [name]: e.target.checked }); e.target.blur(); render(); };
+    for (const name of ['checkAuto', ...SWITCHES]) get(name).onchange = (e) => { save({ [name]: e.target.checked }); e.target.blur(); render(); };
+    get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     get('size').onchange = (e) => { save({ size: Math.max(1, Math.min(6, Math.round(Number(e.target.value)) || 6)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
     let replaced = false;
@@ -701,11 +705,12 @@
     const opt = settings();
     const { get, root } = panel;
     for (const role of ['leader', 'member']) { get(role).checked = opt.role === role; get(role).disabled = !self.id; }
-    for (const name of SWITCHES) { get(name).checked = opt[name]; get(name).disabled = !self.id; }
+    for (const name of ['checkAuto', ...SWITCHES]) { get(name).checked = opt[name]; get(name).disabled = !self.id; }
     get('healCount').textContent = String(heal.count);
     get('wipeCount').textContent = String(wipes.count);
+    get('payNote').style.display = opt.role ? '' : 'none';
     get('sizeRow').style.display = opt.role === 'leader' ? '' : 'none';
-    if (root.activeElement !== get('size')) get('size').value = opt.size;
+    for (const name of ['size', 'wipeLimit']) if (root.activeElement !== get(name)) get(name).value = opt[name];
     if (status !== undefined && get('status').textContent !== status) get('status').textContent = status;
   };
 
@@ -718,15 +723,16 @@
       if (here === LAB && lastPlace !== LAB) { run = newRun(); wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
       lastPlace = here;
     }
+    if (here === LAB && opt.checkAuto) checkAuto();
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
     if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
-    if (!opt.role && (opt.priest || opt.payRevive || opt.healer)) {
+    if (!opt.role && (opt.priest || opt.healer)) {
       if (here !== LAB) return 'รอเข้าห้องแล็บ (ยังไม่เลือกหัวหน้าหรือลูกทีม)';
-      if (autoBack && !self.deadUntil) { autoBack = false; setAuto(true); }
       const status = selfReviveStep(opt) || (opt.healer && !self.deadUntil && healStep());
       if (status) return status;
       return `เฝ้าดูอยู่ในห้องแล็บ (ยังไม่เลือกหัวหน้าหรือลูกทีม)${opt.healer ? healWarning() : ''}`;
     }
+    if (!opt.role && opt.checkAuto) return here === LAB ? 'เช็ค Auto อยู่ในห้องแล็บ' : 'รอเข้าห้องแล็บ (เช็ค Auto อย่างเดียว)';
     if (!opt.role) return 'ปิดอยู่ เลือกหัวหน้าหรือลูกทีมเพื่อเริ่ม';
     if (here === LAB) return labStep(opt);
     if (here === TOWN) return townStep(opt);
