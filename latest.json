@@ -1,0 +1,14 @@
+{
+  "version": "1.0.8",
+  "files": {
+    "README.md": "798ab107306dd9b6182a32c39c12d7068fa2cc7418d15960559dc246ba7df20c",
+    "background.js": "17143ac0153b32bfa754d23ad88b68a96200c2cdff824751bce9c969cb5ad51d",
+    "bridge.js": "cb2899e2f24b8daf78c8bab0c72f4f2f8618fc51e7e0606f0b73319283716321",
+    "lab-loop.js": "28acf7a99b2316405a5e431c38a4fe2ae4bdc80828c3004753d14e0be31f2725",
+    "manifest.json": "633bf95ff88c56d9dfc7757b7901e20a5946da5910b038c2cbaaa74235268d9d",
+    "update-config.js": "9879703495a7b62d49a9d1dcdb2b0572e9f93bda77dfb0d5b0e57a73461dfc3c",
+    "update-store.js": "3f799044b19588dbf015d24b6ad7358cebed8325a5286ede296bd0603ebc292b",
+    "update.html": "b3b63aed05cf4758b2e7acb5bdc2a17a4b5ec909ddcbfd4668514205d8215d50",
+    "update.js": "53450e0f5e663a7446f74604759d7d9fd3fb1bac5c4b778d0f5b41ec9740c977"
+  }
+}

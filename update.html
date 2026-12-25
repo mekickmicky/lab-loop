@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>อัปเดต Lab Loop</title>
+<style>
+  body{margin:0;font:16px/1.6 system-ui,"Leelawadee UI","Thonburi",sans-serif;background:#0f1520;color:#e8eefa}
+  main{max-width:520px;margin:12vh auto;padding:0 20px}
+  h1{font-size:22px;margin:0 0 4px} p{margin:8px 0} .muted{color:#9fb0c8;font-size:14px}
+  button{font:inherit;font-weight:600;color:#fff;background:#2a9d5c;border:0;border-radius:8px;padding:10px 18px;margin:12px 0;cursor:pointer}
+  button:disabled{background:#445;cursor:default} button:focus-visible{outline:3px solid #8cf;outline-offset:2px}
+  #status{min-height:52px;white-space:pre-line} #status.bad{color:#ffb4a8} #status.good{color:#8fe3b0}
+</style>
+</head>
+<body>
+<main>
+  <h1>🧬 อัปเดต Lab Loop</h1>
+  <p class="muted" id="versions"></p>
+  <p id="status" role="status"></p>
+  <button id="go" hidden></button>
+  <p class="muted" id="hint" hidden>ครั้งแรก Chrome จะให้เลือกโฟลเดอร์ เลือกโฟลเดอร์ <b>lab-loop</b> ที่ใช้ตอนกด Load unpacked แล้วกดอนุญาตให้แก้ไขไฟล์</p>
+</main>
+<script type="module" src="update.js"></script>
+</body>
+</html>

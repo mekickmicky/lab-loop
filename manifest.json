@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Lab Loop",
+  "version": "1.0.8",
+  "description": "ลงดันห้องทดลองโคลนนิ่งวนอัตโนมัติ (Lumivara Online)",
+  "minimum_chrome_version": "111",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "อัปเดต Lab Loop" },
+  "content_scripts": [
+    {
+      "matches": ["https://lumivaraonline.com/*", "https://*.lumivaraonline.com/*"],
+      "js": ["lab-loop.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://lumivaraonline.com/*", "https://*.lumivaraonline.com/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
