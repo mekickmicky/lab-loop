@@ -10,7 +10,6 @@
     autoCheckMs: 3000, // toggle เช็ค Auto: กดเปิดห่างกันอย่างน้อยเท่านี้
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
-    descendRetryMs: 6000,
     selfReviveRetryMs: 3000, // พระ: กดเกิดจุดเดิมแล้วยังไม่ฟื้น กดซ้ำห่างกันเท่าไร
     reviveDelayMs: 2500, // รอก่อนชุบเพื่อน ให้เวลาพระลุกเอง จะได้ไม่เสียสิทธิ์
     reviveTurnMs: 3000, // คนถัดไปรอกี่ ms ก่อนชุบ กันทุกคนใช้สิทธิ์กับคนเดียวกัน
@@ -22,9 +21,7 @@
     openHoldMs: 2500, // กดเปิดหีบแล้วหยุดนิ่งรอเกมตอบ
     chestReach: 60, // ระยะห่างจากกล่อง (พิกเซลในแมพ) ที่จะกด Space
     rewardWaitMs: 8000, // กล่องเปิดแล้วนานเท่านี้ยังไม่มีหน้าต่างรับของ ให้เตือน (ไม่ออกจากห้องเอง)
-    claimDelayMs: 3000, // หีบชั้น 2: หน้าต่างรับของขึ้นแล้วรอก่อนกดรับทั้งหมด
-    floorOneLeaveMs: 2000, // โหมดลงแค่ชั้น 1: เห็นว่าอยู่ชั้น 2 แล้วเริ่มกดออกเมื่อครบเท่านี้ (ออกจริงภายใน 3 วิ)
-    floorOneFollowMs: 1000, // โหมดลงแค่ชั้น 1: เห็นคนในตี้ออกแล้วเริ่มกดออกตามเมื่อครบเท่านี้ (ออกจริงภายใน 2 วิ)
+    claimDelayMs: 3000, // หน้าต่างรับของขึ้นแล้วรอก่อนกดรับทั้งหมด
     claimConfirmMs: 3000, // กดรับแล้วหน้าต่างต้องปิดและไม่เด้งกลับมานานเท่านี้ จึงนับว่ารับสำเร็จ
     claimSlowMs: 10000, // กดรับแล้วเด้งกลับหลายครั้ง (กระเป๋าเต็ม) เว้นระยะกดใหม่
     allDeadLeaveMs: 20000, // ตายหมดทั้งตี้ ไม่มีใครชุบได้
@@ -328,13 +325,15 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'healer', 'wipeLeave', 'floorOne'];
+  const SWITCHES = ['priest', 'healer', 'wipeLeave'];
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
     const role = saved.role ?? (saved.on ? (saved.leader ? 'leader' : 'member') : '');
-    const opt = { role, size: saved.size ?? 6, wipeLimit: saved.wipeLimit ?? CFG.wipeLimit };
+    const opt = { role, wipeLimit: saved.wipeLimit ?? CFG.wipeLimit };
     for (const name of SWITCHES) opt[name] = saved[name] === true;
+    // ชั้นที่หัวหน้าพาเข้า ค่าเดิมก่อนเกมแยกดัน: เปิด "ลงแค่ชั้น 1" คือชั้น 1 ปิดไว้คือลงถึงชั้น 2
+    opt.floor = saved.floor ?? (saved.role && saved.floorOne === false ? 2 : 1);
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
     // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
     opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => opt[name]));
@@ -355,7 +354,7 @@
     if (self.deadUntil) {
       // ออกจากห้องตอนล้มแล้วยังไม่ฟื้น กดกลับเมืองให้ รอบใหม่จะได้เริ่มได้
       const home = document.getElementById('revive-button');
-      if ((opt.wipeLeave || opt.floorOne) && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
+      if (opt.wipeLeave && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
       return 'ตายอยู่ใน Neon Sprawl กดเกิดก่อน';
     }
     if (isAuto()) setAuto(false); // กันเดินหนี NPC
@@ -373,41 +372,43 @@
       if (due('talk', 3000)) press('action', 'Space');
       return 'กด Space คุยกับดร.เวกา';
     }
-    if (!ready(enter)) return 'รอเพื่อนกลับมาครบ';
-    // "พาปาร์ตี้ 6 คนเข้า… · Lv.165" เลขก่อนจุดคือจำนวนคน ถ้าไม่มีเลขคือเข้าคนเดียว
-    const count = Number(enter.textContent.split('·')[0].match(/\d+/)?.[0] || 1);
-    if (count < opt.size) return `ปาร์ตี้มี ${count} คน ตั้งไว้ ${opt.size} คน`;
+    // ชั้น 1 กับชั้น 2 เป็นคนละดัน เลือกให้ตรงกับแผงก่อน ยังไม่ตรงห้ามกดเข้า
+    const pressed = (el) => el.getAttribute('aria-pressed') === 'true';
+    const kind = document.querySelector('#dungeon-window .dungeon-kind[data-kind="clonelab"]');
+    if (kind && !pressed(kind)) { if (due('kind', 1000)) kind.click(); return 'เลือกห้องทดลองโคลนนิ่ง'; }
+    const floor = document.querySelector(`#dungeon-window .dungeon-floor[data-floor="${opt.floor}"]`);
+    if (!floor) return `⚠️ ไม่เจอปุ่มเลือกชั้น ${opt.floor} ในหน้าต่างดัน จึงไม่กดเข้า`;
+    if (!pressed(floor)) { if (due('floor', 1000)) floor.click(); return `เลือกชั้น ${opt.floor}`; }
+    const named = enter.textContent.match(/ชั้น\s*(\d)/)?.[1];
+    if (named && Number(named) !== opt.floor) return `รอปุ่มเข้าเปลี่ยนเป็นชั้น ${opt.floor}`;
+    // มีกี่คนก็เข้าได้ เกมปิดปุ่มไว้เองจนกว่าทุกคนในตี้จะมาครบ
+    if (!ready(enter)) return 'รอเพื่อนในตี้มาครบ';
     if (due('enter', CFG.enterRetryMs)) enter.click();
-    return 'กดพาปาร์ตี้เข้าแล้ว';
+    return `กดพาปาร์ตี้เข้าชั้น ${opt.floor} แล้ว`;
   };
 
   // ---- ขั้นตอนในดัน ----
-  const newRun = () => ({ chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, floorTwoAt: 0, friends: null, friendLeftAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
+  const newRun = () => ({ clearedAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
   let run = newRun();
 
-  const bossChest = () => (self.depths?.floor === 2 ? (self.depths.chests || []).find((c) => c.tier === 'boss') : null);
-  const isFloorTwoReward = () => !!(run.openClickedAt || bossChest()?.opened);
-  // จำการกดรับของ ไม่ว่า extension หรือคนเป็นคนกด แยกหีบชั้น 1 กับชั้น 2
+  // ทั้งสองชั้นมีหีบใบเดียวในห้องสุดท้าย ทุกคนเปิดหีบของตัวเอง
+  const bossChest = () => (self.depths?.chests || []).find((c) => c.tier === 'boss');
+  // เคลียร์แล้วเกมอาจเปิดหีบให้เอง หน้าต่างรับของขึ้นโดยเราไม่ได้กดเปิด ก็นับเป็นของจากหีบ
+  const isChestReward = () => !!(run.openClickedAt || bossChest()?.opened || self.depths?.phase === 'cleared');
+  // จำการกดรับของ ไม่ว่า extension หรือคนเป็นคนกด นับเฉพาะของจากหีบท้ายห้อง
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element) || !event.target.closest('#chest-reward-claim')) return;
     if (area() !== LAB) return;
-    if (!isFloorTwoReward()) return;
+    if (!isChestReward()) return;
     run.claimedAt = Date.now(); run.claims += 1;
   }, true);
 
-  // ยังอยู่ในห้องก็กดซ้ำเรื่อยๆ fast: กดยืนยันในรอบเดียวกันและกดซ้ำถี่ขึ้น
-  const leave = (fast = false) => {
-    const confirm = () => {
-      const ask = document.getElementById('dungeon-leave-ask');
-      if (!shown(ask)) return false;
-      if (due('leaveYes', fast ? 1000 : 1500)) ask.querySelector('.pw-btn.blue')?.click();
-      return true;
-    };
-    if (confirm()) return;
+  // ยังอยู่ในห้องก็กดซ้ำเรื่อยๆ
+  const leave = () => {
+    const ask = document.getElementById('dungeon-leave-ask');
+    if (shown(ask)) { if (due('leaveYes', 1500)) ask.querySelector('.pw-btn.blue')?.click(); return; }
     const door = [...document.querySelectorAll('.dbar-leave')].find(ready);
-    if (!door || !due('leave', fast ? 1000 : 3000)) return;
-    door.click();
-    if (fast) confirm();
+    if (door && due('leave', 3000)) door.click();
   };
 
   // ลำดับชุบของพระ: Plague Doctor, Swordsman, Wicked Necromancer แล้วค่อยอาชีพอื่น
@@ -536,23 +537,8 @@
     const depths = self.depths;
     const claim = document.getElementById('chest-reward-claim');
 
-    // ลงแค่ชั้น 1: ถึงชั้น 2 แล้วออกเลย บางตัวไม่มีหน้าต่างรับของ (โควตาครบแล้ว) จึงไม่รอ
-    // หน้าต่างขึ้นทันก็กดรับ ไม่ทันเกมส่งของเข้าเมล ทั้งหมดนี้มาก่อนการรับของ การเกิด และการชุบ
-    const upstairs = bossChest();
-    if (opt.floorOne && depths?.floor === 2 && (!upstairs || upstairs.locked)) {
-      run.floorTwoAt ||= now;
-      const here = (depths.members || []).filter((m) => m.here && m.id !== self.id).map((m) => m.id);
-      if (run.friends?.some((id) => !here.includes(id))) run.friendLeftAt ||= now;
-      run.friends = here;
-      if (ready(claim) && due('claim', 1000)) claim.click();
-      const at = Math.min(run.floorTwoAt + CFG.floorOneLeaveMs, run.friendLeftAt ? run.friendLeftAt + CFG.floorOneFollowMs : Infinity);
-      if (now < at) return `ลงแค่ชั้น 1: ออกใน ${Math.ceil((at - now) / 1000)} วิ`;
-      leave(true);
-      return run.friendLeftAt ? 'ลงแค่ชั้น 1: มีคนออกแล้ว ออกตาม' : 'ลงแค่ชั้น 1: ออกจากห้อง';
-    }
-
     if (ready(claim)) {
-      if (isFloorTwoReward()) {
+      if (isChestReward()) {
         run.rewardSeenAt ||= now;
         const wait = CFG.claimDelayMs - (now - run.rewardSeenAt);
         if (wait > 0) return `หีบเปิดแล้ว กดรับใน ${Math.ceil(wait / 1000)} วิ`;
@@ -564,7 +550,7 @@
     // เพิ่งกดเปิดหีบ ข้อมูลอาจยังมาไม่ถึง ห้ามขยับหรือกดอะไรต่อ
     if (depths?.opening || now - (last.open ?? -Infinity) < CFG.openHoldMs) return 'กำลังเปิดหีบ ยืนนิ่ง';
 
-    // ตายหมดตี้ครบจำนวน ออกเลยโดยไม่จ่ายเงินเกิด ยกเว้นบอสตายแล้วแต่ยังไม่ได้รับของหีบชั้น 2
+    // ตายหมดตี้ครบจำนวน ออกเลยโดยไม่จ่ายเงินเกิด ยกเว้นบอสตายแล้วแต่ยังไม่ได้รับของจากหีบ
     if (opt.wipeLeave && wipes.count >= opt.wipeLimit) {
       const chest = bossChest();
       if (!chest || chest.locked || chest.spent || run.claimedAt) {
@@ -582,7 +568,7 @@
       if (ready(accept)) { if (due('accept', 1500)) accept.click(); return 'เพื่อนชุบมา กดฟื้น'; }
       if (!depths || !partyWiped()) { run.allDeadAt = 0; return rising || 'ตายอยู่ รอเพื่อนชุบ'; }
       const chest = bossChest();
-      if (chest && !chest.locked && !chest.spent && !run.claimedAt) return '⚠️ ตายอยู่ ยังไม่ได้รับของหีบชั้น 2 (ยังไม่ออกจากห้อง)';
+      if (chest && !chest.locked && !chest.spent && !run.claimedAt) return '⚠️ ตายอยู่ ยังไม่ได้รับของจากหีบ (ยังไม่ออกจากห้อง)';
       run.allDeadAt ||= now;
       if (now - run.allDeadAt < CFG.allDeadLeaveMs) return 'ไม่เหลือใครชุบแล้ว กำลังจะออก';
       leave();
@@ -596,13 +582,17 @@
     const reviving = reviveStep(depths, opt);
     if (reviving) return reviving;
 
-    const floor = depths?.floor === 2 ? 2 : 1;
-    if (floor === 1 && opt.role === 'leader') {
-      const down = [...document.querySelectorAll('.dbar-action')].find(ready);
-      if (down) { if (due('descend', CFG.descendRetryMs)) down.click(); return 'กดลงชั้น 2'; }
-    }
-
     const boss = bossChest();
+    const floorOne = depths?.floor !== 2;
+    // ชั้น 1 ที่เกมเปิดหีบให้เอง: ไม่มีหีบเหลือให้เดินไปเปิด รับแล้วออก ไม่มีหน้าต่างขึ้น (โควตาครบ) ก็ออก ของที่ค้างเกมส่งเข้าเมล
+    if (floorOne && depths?.phase === 'cleared' && (!boss || (boss.opened && !run.openClickedAt))) {
+      run.clearedAt ||= now;
+      if (run.claimedAt) {
+        if (now - run.claimedAt < CFG.claimConfirmMs || heardAt <= run.claimedAt) return 'กดรับแล้ว กำลังยืนยัน';
+      } else if (now - run.clearedAt < CFG.rewardWaitMs) return 'เคลียร์ชั้น 1 แล้ว รอหน้าต่างรับของ';
+      leave();
+      return 'จบชั้น 1 ออกจากห้อง';
+    }
     if (boss && !boss.locked && !boss.short) {
       if (boss.opened || (boss.spent && run.openClickedAt)) {
         run.openedAt ||= now;
@@ -620,18 +610,18 @@
       run.chestSeenAt ||= now;
       if (now - run.chestSeenAt >= CFG.afterBossMs) {
         const open = document.getElementById('depths-chest-open');
-        if (ready(open)) { last.open = run.openClickedAt = now; open.click(); return 'กดเปิดหีบ'; }
+        if (ready(open)) { last.open = run.openClickedAt = now; run.claimedAt = 0; run.claims = 0; run.rewardSeenAt = 0; open.click(); return 'กดเปิดหีบ'; }
         const me = position();
         if (!me) return 'รอพิกัดตัวละคร';
         const away = dist(me, boss);
-        if (away <= CFG.chestReach && due('space', 1500)) { press('action', 'Space'); return 'กด Space ที่หีบชั้น 2'; }
+        if (away <= CFG.chestReach && due('space', 1500)) { press('action', 'Space'); return 'กด Space ที่หีบ'; }
         // กด Space แล้วยังไม่ขึ้นหน้าต่าง ก็ขยับเข้าใกล้ต่อ
         walkTo(LAB, { x: boss.x, y: boss.y + 44 }, 'chest'); // หน้าหีบ แตะโดนตัวหีบเกมจะไม่เดิน
-        return `เดินไปหีบชั้น 2 (อีก ${Math.round(away / 32)} ช่อง)`;
+        return `เดินไปหีบ (อีก ${Math.round(away / 32)} ช่อง)`;
       }
     }
 
-    return `กำลังตีชั้น ${floor}${opt.healer ? healWarning() : ''}`;
+    return `กำลังตีชั้น ${floorOne ? 1 : 2}${opt.healer ? healWarning() : ''}`;
   };
 
   // ---- แผงควบคุม ----
@@ -655,6 +645,10 @@
       .grow{flex:1} .count{margin-right:8px;color:#ffd86b;font-variant-numeric:tabular-nums}
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
       .update:hover{background:#2c3f60} .update:focus-visible{outline:2px solid #8cf} .update.fresh{background:#2a9d5c;color:#fff}
+      .tabs{display:flex;margin:4px 0;border:1px solid #3a4d68;border-radius:6px;overflow:hidden}
+      .tabs button{flex:1;padding:4px 0;font:inherit;color:#cfe0f5;background:#22304a;border:0;cursor:pointer}
+      .tabs button+button{border-left:1px solid #3a4d68} .tabs button:hover{background:#2c3f60}
+      .tabs button[aria-pressed=true]{background:#2a9d5c;color:#fff;font-weight:600} .tabs button:focus-visible{outline:2px solid #8cf;outline-offset:-2px}
       .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
       .status{margin-top:4px;color:#9fd8ff;min-height:20px}
       /* ย่อแล้วเหลือหัวแผงกับบรรทัดสถานะ จะได้ยังเห็น ⚠️ */
@@ -662,13 +656,12 @@
       <div class="box" id="box"><div class="head"><span class="grow">🧬 Lab Loop</span><button type="button" id="fold"></button></div>
       <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
       <label>ลูกทีม<input type="checkbox" id="member"></label>
+      <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
       <label title="ในห้องแล็บ Auto ดับเมื่อไรเปิดคืนให้ ปิด toggle นี้คือไม่กดปุ่ม Auto ในห้องแล็บเลย">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
-      <label>ลงแค่ชั้น 1<input type="checkbox" id="floorOne"></label>
-      <label id="sizeRow">เข้าเมื่อครบ (คน)<input type="number" id="size" min="1" max="6"></label>
       <div class="status" id="status"></div>
       <button type="button" class="update" id="update">🔄 อัปเดต</button></div>`;
     const get = (id) => root.getElementById(id);
@@ -684,8 +677,8 @@
       };
     }
     for (const name of ['checkAuto', ...SWITCHES]) get(name).onchange = (e) => { save({ [name]: e.target.checked }); e.target.blur(); render(); };
+    for (const tab of root.querySelectorAll('#floors button')) tab.onclick = () => { save({ floor: Number(tab.dataset.floor) }); tab.blur(); render(); };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
-    get('size').onchange = (e) => { save({ size: Math.max(1, Math.min(6, Math.round(Number(e.target.value)) || 6)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
     let replaced = false;
     document.addEventListener('labloop:version', (e) => {
@@ -740,9 +733,11 @@
     for (const name of ['checkAuto', ...SWITCHES]) { get(name).checked = opt[name]; get(name).disabled = !self.id; }
     get('healCount').textContent = String(heal.count);
     get('wipeCount').textContent = String(wipes.count);
+    // ลูกทีมไปตามชั้นที่หัวหน้าเลือก ไม่ต้องตั้ง
+    get('floors').style.display = opt.role === 'member' ? 'none' : '';
+    for (const tab of root.querySelectorAll('#floors button')) { tab.setAttribute('aria-pressed', String(Number(tab.dataset.floor) === opt.floor)); tab.disabled = !self.id; }
     get('payNote').style.display = opt.role ? '' : 'none';
-    get('sizeRow').style.display = opt.role === 'leader' ? '' : 'none';
-    for (const name of ['size', 'wipeLimit']) if (root.activeElement !== get(name)) get(name).value = opt[name];
+    if (root.activeElement !== get('wipeLimit')) get('wipeLimit').value = opt.wipeLimit;
     if (status !== undefined && get('status').textContent !== status) get('status').textContent = status;
   };
 
