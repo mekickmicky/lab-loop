@@ -23,8 +23,8 @@
     chestReach: 60, // ระยะห่างจากกล่อง (พิกเซลในแมพ) ที่จะกด Space
     rewardWaitMs: 8000, // กล่องเปิดแล้วนานเท่านี้ยังไม่มีหน้าต่างรับของ ให้เตือน (ไม่ออกจากห้องเอง)
     claimDelayMs: 3000, // หีบชั้น 2: หน้าต่างรับของขึ้นแล้วรอก่อนกดรับทั้งหมด
-    floorOneLeaveMs: 3000, // โหมดลงแค่ชั้น 1: รับของแล้วรอก่อนกดออก
-    floorOneNoRewardMs: 15000, // โหมดลงแค่ชั้น 1: ไม่มีหน้าต่างรับของเลย ให้ออก (ของที่ยังไม่รับเกมส่งเข้าเมล)
+    floorOneLeaveMs: 2000, // โหมดลงแค่ชั้น 1: เห็นว่าอยู่ชั้น 2 แล้วเริ่มกดออกเมื่อครบเท่านี้ (ออกจริงภายใน 3 วิ)
+    floorOneFollowMs: 1000, // โหมดลงแค่ชั้น 1: เห็นคนในตี้ออกแล้วเริ่มกดออกตามเมื่อครบเท่านี้ (ออกจริงภายใน 2 วิ)
     claimConfirmMs: 3000, // กดรับแล้วหน้าต่างต้องปิดและไม่เด้งกลับมานานเท่านี้ จึงนับว่ารับสำเร็จ
     claimSlowMs: 10000, // กดรับแล้วเด้งกลับหลายครั้ง (กระเป๋าเต็ม) เว้นระยะกดใหม่
     allDeadLeaveMs: 20000, // ตายหมดทั้งตี้ ไม่มีใครชุบได้
@@ -355,7 +355,7 @@
     if (self.deadUntil) {
       // ออกจากห้องตอนล้มแล้วยังไม่ฟื้น กดกลับเมืองให้ รอบใหม่จะได้เริ่มได้
       const home = document.getElementById('revive-button');
-      if (opt.wipeLeave && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
+      if ((opt.wipeLeave || opt.floorOne) && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
       return 'ตายอยู่ใน Neon Sprawl กดเกิดก่อน';
     }
     if (isAuto()) setAuto(false); // กันเดินหนี NPC
@@ -382,7 +382,7 @@
   };
 
   // ---- ขั้นตอนในดัน ----
-  const newRun = () => ({ chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, floorTwoAt: 0, floorOneClaimedAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
+  const newRun = () => ({ chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, floorTwoAt: 0, friends: null, friendLeftAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
   let run = newRun();
 
   const bossChest = () => (self.depths?.floor === 2 ? (self.depths.chests || []).find((c) => c.tier === 'boss') : null);
@@ -391,15 +391,23 @@
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element) || !event.target.closest('#chest-reward-claim')) return;
     if (area() !== LAB) return;
-    if (!isFloorTwoReward()) { run.floorOneClaimedAt = Date.now(); return; }
+    if (!isFloorTwoReward()) return;
     run.claimedAt = Date.now(); run.claims += 1;
   }, true);
 
-  const leave = () => {
-    const ask = document.getElementById('dungeon-leave-ask');
-    if (shown(ask)) { if (due('leaveYes', 1500)) ask.querySelector('.pw-btn.blue')?.click(); return; }
+  // ยังอยู่ในห้องก็กดซ้ำเรื่อยๆ fast: กดยืนยันในรอบเดียวกันและกดซ้ำถี่ขึ้น
+  const leave = (fast = false) => {
+    const confirm = () => {
+      const ask = document.getElementById('dungeon-leave-ask');
+      if (!shown(ask)) return false;
+      if (due('leaveYes', fast ? 1000 : 1500)) ask.querySelector('.pw-btn.blue')?.click();
+      return true;
+    };
+    if (confirm()) return;
     const door = [...document.querySelectorAll('.dbar-leave')].find(ready);
-    if (door && due('leave', 3000)) door.click();
+    if (!door || !due('leave', fast ? 1000 : 3000)) return;
+    door.click();
+    if (fast) confirm();
   };
 
   // ลำดับชุบของพระ: Plague Doctor, Swordsman, Wicked Necromancer แล้วค่อยอาชีพอื่น
@@ -526,8 +534,23 @@
   const labStep = (opt) => {
     const now = Date.now();
     const depths = self.depths;
-
     const claim = document.getElementById('chest-reward-claim');
+
+    // ลงแค่ชั้น 1: ถึงชั้น 2 แล้วออกเลย บางตัวไม่มีหน้าต่างรับของ (โควตาครบแล้ว) จึงไม่รอ
+    // หน้าต่างขึ้นทันก็กดรับ ไม่ทันเกมส่งของเข้าเมล ทั้งหมดนี้มาก่อนการรับของ การเกิด และการชุบ
+    const upstairs = bossChest();
+    if (opt.floorOne && depths?.floor === 2 && (!upstairs || upstairs.locked)) {
+      run.floorTwoAt ||= now;
+      const here = (depths.members || []).filter((m) => m.here && m.id !== self.id).map((m) => m.id);
+      if (run.friends?.some((id) => !here.includes(id))) run.friendLeftAt ||= now;
+      run.friends = here;
+      if (ready(claim) && due('claim', 1000)) claim.click();
+      const at = Math.min(run.floorTwoAt + CFG.floorOneLeaveMs, run.friendLeftAt ? run.friendLeftAt + CFG.floorOneFollowMs : Infinity);
+      if (now < at) return `ลงแค่ชั้น 1: ออกใน ${Math.ceil((at - now) / 1000)} วิ`;
+      leave(true);
+      return run.friendLeftAt ? 'ลงแค่ชั้น 1: มีคนออกแล้ว ออกตาม' : 'ลงแค่ชั้น 1: ออกจากห้อง';
+    }
+
     if (ready(claim)) {
       if (isFloorTwoReward()) {
         run.rewardSeenAt ||= now;
@@ -540,17 +563,6 @@
     }
     // เพิ่งกดเปิดหีบ ข้อมูลอาจยังมาไม่ถึง ห้ามขยับหรือกดอะไรต่อ
     if (depths?.opening || now - (last.open ?? -Infinity) < CFG.openHoldMs) return 'กำลังเปิดหีบ ยืนนิ่ง';
-
-    // ลงชั้น 2 คือการเปิดหีบชั้น 1 โหมดนี้จึงรับของแล้วออกเลย ไม่ตีต่อ
-    const upstairs = bossChest();
-    if (opt.floorOne && depths?.floor === 2 && (!upstairs || upstairs.locked)) {
-      run.floorTwoAt ||= now;
-      if (!run.floorOneClaimedAt && now - run.floorTwoAt < CFG.floorOneNoRewardMs) return 'ลงแค่ชั้น 1: รอรับของ';
-      const wait = run.floorOneClaimedAt ? CFG.floorOneLeaveMs - (now - run.floorOneClaimedAt) : 0;
-      if (wait > 0) return `ลงแค่ชั้น 1: ออกใน ${Math.ceil(wait / 1000)} วิ`;
-      leave();
-      return 'ลงแค่ชั้น 1: ออกจากห้อง';
-    }
 
     // ตายหมดตี้ครบจำนวน ออกเลยโดยไม่จ่ายเงินเกิด ยกเว้นบอสตายแล้วแต่ยังไม่ได้รับของหีบชั้น 2
     if (opt.wipeLeave && wipes.count >= opt.wipeLimit) {
