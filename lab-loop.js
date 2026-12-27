@@ -21,6 +21,7 @@
     openHoldMs: 2500, // กดเปิดหีบแล้วหยุดนิ่งรอเกมตอบ
     chestReach: 60, // ระยะห่างจากกล่อง (พิกเซลในแมพ) ที่จะกด Space
     rewardWaitMs: 8000, // กล่องเปิดแล้วนานเท่านี้ยังไม่มีหน้าต่างรับของ ให้เตือน (ไม่ออกจากห้องเอง)
+    noChestWarnMs: 60000, // เกมบอกว่าเคลียร์แล้วนานเท่านี้ยังไม่มีหีบ ให้เตือน (ไม่ออกจากห้องเอง)
     claimDelayMs: 3000, // หน้าต่างรับของขึ้นแล้วรอก่อนกดรับทั้งหมด
     claimConfirmMs: 3000, // กดรับแล้วหน้าต่างต้องปิดและไม่เด้งกลับมานานเท่านี้ จึงนับว่ารับสำเร็จ
     claimSlowMs: 10000, // กดรับแล้วเด้งกลับหลายครั้ง (กระเป๋าเต็ม) เว้นระยะกดใหม่
@@ -389,7 +390,7 @@
   };
 
   // ---- ขั้นตอนในดัน ----
-  const newRun = () => ({ clearedAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
+  const newRun = () => ({ fought: false, endedAt: 0, phaseAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
   let run = newRun();
 
   // ทั้งสองชั้นมีหีบใบเดียวในห้องสุดท้าย ทุกคนเปิดหีบของตัวเอง
@@ -404,8 +405,20 @@
     run.claimedAt = Date.now(); run.claims += 1;
   }, true);
 
+  // จบดันจริงหรือยัง ค่า phase ใช้ไม่ได้ เพราะอาจเป็น cleared ตั้งแต่เคลียร์ห้องแรก
+  // หลักฐานที่ใช้: ห้องบอสเคลียร์แล้ว หรือหีบท้ายห้องเพิ่งโผล่มาหลังจากที่ยังไม่มี (เกมสร้างหีบเมื่อล้มบอสครบ)
+  const bossRoom = () => (self.depths?.rooms || []).find((room) => room.kind === 'boss');
+  const labEnded = () => {
+    const chest = bossChest();
+    return !!bossRoom()?.clear || !!(chest && !chest.locked && !chest.short && run.fought) || !!(run.claimedAt && !bossRoom());
+  };
+
+  // บอกในแผงว่าบอทออกเพราะอะไร เผื่อออกผิดจังหวะจะได้รู้สาเหตุ
+  let lastLeave = '';
   // ยังอยู่ในห้องก็กดซ้ำเรื่อยๆ
-  const leave = () => {
+  const leave = (why) => {
+    const rooms = self.depths?.rooms || [];
+    lastLeave = `บอทออกล่าสุด ${new Date().toTimeString().slice(0, 5)}: ${why} · เคลียร์ ${rooms.filter((room) => room.clear).length}/${rooms.length} ห้อง`;
     const ask = document.getElementById('dungeon-leave-ask');
     if (shown(ask)) { if (due('leaveYes', 1500)) ask.querySelector('.pw-btn.blue')?.click(); return; }
     const door = [...document.querySelectorAll('.dbar-leave')].find(ready);
@@ -540,6 +553,7 @@
     const now = Date.now();
     const depths = self.depths;
     const claim = document.getElementById('chest-reward-claim');
+    if (depths && (!bossChest() || bossChest().locked)) run.fought = true;
 
     if (ready(claim)) {
       if (isChestReward()) {
@@ -558,7 +572,7 @@
     if (opt.wipeLeave && wipes.count >= opt.wipeLimit) {
       const chest = bossChest();
       if (!chest || chest.locked || chest.spent || run.claimedAt) {
-        leave();
+        leave(`ตายหมดตี้ครบ ${opt.wipeLimit} ครั้ง`);
         return `ตายหมดตี้ครบ ${opt.wipeLimit} ครั้ง ออกจากห้อง`;
       }
     }
@@ -575,7 +589,7 @@
       if (chest && !chest.locked && !chest.spent && !run.claimedAt) return '⚠️ ตายอยู่ ยังไม่ได้รับของจากหีบ (ยังไม่ออกจากห้อง)';
       run.allDeadAt ||= now;
       if (now - run.allDeadAt < CFG.allDeadLeaveMs) return 'ไม่เหลือใครชุบแล้ว กำลังจะออก';
-      leave();
+      leave('ไม่เหลือใครชุบแล้ว');
       return 'ไม่เหลือใครชุบแล้ว ออกจากห้อง';
     }
     run.allDeadAt = 0;
@@ -589,12 +603,13 @@
     const boss = bossChest();
     const floorOne = depths?.floor !== 2;
     // ชั้น 1 ที่เกมเปิดหีบให้เอง: ไม่มีหีบเหลือให้เดินไปเปิด รับแล้วออก ไม่มีหน้าต่างขึ้น (โควตาครบ) ก็ออก ของที่ค้างเกมส่งเข้าเมล
-    if (floorOne && depths?.phase === 'cleared' && (!boss || (boss.opened && !run.openClickedAt))) {
-      run.clearedAt ||= now;
+    const ended = labEnded();
+    if (floorOne && ended && (!boss || (boss.opened && !run.openClickedAt))) {
+      run.endedAt ||= now;
       if (run.claimedAt) {
         if (now - run.claimedAt < CFG.claimConfirmMs || heardAt <= run.claimedAt) return 'กดรับแล้ว กำลังยืนยัน';
-      } else if (now - run.clearedAt < CFG.rewardWaitMs) return 'เคลียร์ชั้น 1 แล้ว รอหน้าต่างรับของ';
-      leave();
+      } else if (now - run.endedAt < CFG.rewardWaitMs) return 'เคลียร์ชั้น 1 แล้ว รอหน้าต่างรับของ';
+      leave('จบชั้น 1');
       return 'จบชั้น 1 ออกจากห้อง';
     }
     if (boss && !boss.locked && !boss.short) {
@@ -607,10 +622,14 @@
             : '⚠️ ยังยืนยันไม่ได้ว่ารับของแล้ว จึงไม่ออกเอง ถ้ารับแล้วให้กดออกเอง';
         }
         if (now - run.claimedAt < CFG.claimConfirmMs || heardAt <= run.claimedAt) return 'กดรับแล้ว กำลังยืนยัน';
-        leave();
+        leave('รับของแล้ว');
         return 'รับของแล้ว ออกจากห้อง';
       }
-      if (boss.spent) { leave(); return 'หีบครบโควตาแล้ว ไม่มีของให้รับ ออกจากห้อง'; }
+      if (boss.spent) {
+        if (!ended) return '⚠️ หีบครบโควตาแล้ว แต่ยังยืนยันไม่ได้ว่าจบดัน จึงไม่ออกเอง';
+        leave('หีบครบโควตา');
+        return 'หีบครบโควตาแล้ว ไม่มีของให้รับ ออกจากห้อง';
+      }
       run.chestSeenAt ||= now;
       if (now - run.chestSeenAt >= CFG.afterBossMs) {
         const open = document.getElementById('depths-chest-open');
@@ -625,6 +644,10 @@
       }
     }
 
+    // เกมบอกว่าเคลียร์แล้วแต่ยังไม่มีหีบ ปกติคือเพิ่งเคลียร์ห้องหนึ่ง กำลังไปห้องต่อไป
+    if (depths?.phase !== 'cleared' || ended) run.phaseAt = 0;
+    else run.phaseAt ||= now;
+    if (run.phaseAt && now - run.phaseAt > CFG.noChestWarnMs) return '⚠️ ยังไม่เห็นหีบท้ายห้อง จึงไม่ออกเอง ถ้าจบแล้วให้กดออกเอง';
     return `กำลังตีชั้น ${floorOne ? 1 : 2}${opt.healer ? healWarning() : ''}`;
   };
 
@@ -655,6 +678,7 @@
       .tabs button[aria-pressed=true]{background:#2a9d5c;color:#fff;font-weight:600} .tabs button:focus-visible{outline:2px solid #8cf;outline-offset:-2px}
       .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
       .status{margin-top:4px;color:#9fd8ff;min-height:20px}
+      .last{color:#9fb0c8;font-size:12px;line-height:1.4} .last:empty{display:none}
       /* ย่อแล้วเหลือหัวแผงกับบรรทัดสถานะ จะได้ยังเห็น ⚠️ */
       .small>:not(.head,.status){display:none!important}</style>
       <div class="box" id="box"><div class="head"><span class="grow">🧬 Lab Loop</span><button type="button" id="fold"></button></div>
@@ -667,6 +691,7 @@
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       <div class="status" id="status"></div>
+      <div class="last" id="last"></div>
       <button type="button" class="update" id="update">🔄 อัปเดต</button></div>`;
     const get = (id) => root.getElementById(id);
     // ไม่ให้คลิกหรือพิมพ์ในแผงหลุดไปถึงตัวเกม
@@ -688,7 +713,7 @@
     document.addEventListener('labloop:version', (e) => {
       const info = JSON.parse(e.detail);
       replaced = info.replaced;
-      get('update').textContent = replaced ? 'อัปเดตแล้ว กดเพื่อรีเฟรชหน้านี้' : `🔄 อัปเดต · v${info.version}`;
+      get('update').textContent = replaced ? 'อัปเดตแล้ว กดเพื่อรีเฟรชหน้านี้' : `🔄 อัปเดต · ใช้อยู่ v${info.version}`;
       get('update').classList.toggle('fresh', replaced);
     });
     get('update').onclick = (e) => {
@@ -742,6 +767,7 @@
     for (const tab of root.querySelectorAll('#floors button')) { tab.setAttribute('aria-pressed', String(Number(tab.dataset.floor) === opt.floor)); tab.disabled = !self.id; }
     get('payNote').style.display = opt.role ? '' : 'none';
     if (root.activeElement !== get('wipeLimit')) get('wipeLimit').value = opt.wipeLimit;
+    if (get('last').textContent !== lastLeave) get('last').textContent = lastLeave;
     if (status !== undefined && get('status').textContent !== status) get('status').textContent = status;
   };
 

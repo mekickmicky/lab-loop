@@ -9,6 +9,7 @@
   main{max-width:520px;margin:12vh auto;padding:0 20px}
   h1{font-size:22px;margin:0 0 4px} p{margin:8px 0} .muted{color:#9fb0c8;font-size:14px}
   button{font:inherit;font-weight:600;color:#fff;background:#2a9d5c;border:0;border-radius:8px;padding:10px 18px;margin:12px 0;cursor:pointer}
+  a{color:#8cf} a:focus-visible{outline:3px solid #8cf;outline-offset:2px} details{margin-top:20px} summary{cursor:pointer} ol{padding-left:22px;margin:8px 0}
   button:disabled{background:#445;cursor:default} button:focus-visible{outline:3px solid #8cf;outline-offset:2px}
   #status{min-height:52px;white-space:pre-line} #status.bad{color:#ffb4a8} #status.good{color:#8fe3b0}
 </style>
@@ -17,10 +18,18 @@
 <main>
   <h1>🧬 อัปเดต Lab Loop</h1>
   <p class="muted" id="versions"></p>
-  <p id="status" role="status"></p>
-  <button id="go" hidden></button>
+  <p id="status" role="status">กำลังเปิด… ถ้าข้อความนี้ไม่เปลี่ยน แปลว่าหน้านี้ทำงานไม่ได้ ให้ลงเองตามวิธีด้านล่าง</p>
+  <button id="go" type="button" disabled>เช็คเวอร์ชันล่าสุด</button>
   <p class="muted" id="hint" hidden>ครั้งแรก Chrome จะให้เลือกโฟลเดอร์ เลือกโฟลเดอร์ <b>lab-loop</b> ที่ใช้ตอนกด Load unpacked แล้วกดอนุญาตให้แก้ไขไฟล์</p>
+  <details class="muted" id="manual">
+    <summary>อัปเดตไม่ได้? ลงเองด้วยไฟล์ ZIP</summary>
+    <ol>
+      <li><a href="https://github.com/mekickmicky/lab-loop/archive/refs/heads/main.zip">ดาวน์โหลด ZIP เวอร์ชันล่าสุด</a> แล้วแตกไฟล์</li>
+      <li>คัดลอกไฟล์ทั้งหมดข้างในไปวางทับในโฟลเดอร์ <b>lab-loop</b> เดิมที่ใช้ตอนกด Load unpacked</li>
+      <li>เปิด <b>chrome://extensions</b> กดโหลดซ้ำที่ Lab Loop แล้วรีเฟรชหน้าเกมทุกหน้า</li>
+    </ol>
+  </details>
 </main>
-<script type="module" src="update.js"></script>
+<script src="update.js"></script>
 </body>
 </html>

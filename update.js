@@ -1,11 +1,21 @@
-import { UPDATE_URL } from './update-config.js';
-import { store } from './update-store.js';
+// หน้าอัปเดต เป็นสคริปต์ธรรมดาไม่ใช่ module เพื่อให้ยังทำงานและบอกสาเหตุได้ แม้ไฟล์อื่นในโฟลเดอร์จะไม่ครบ
+(() => {
+'use strict';
+
+// ที่อยู่โฟลเดอร์ของเวอร์ชันล่าสุด (มี latest.json และไฟล์ของ extension) ลงท้ายด้วย /
+const UPDATE_URL = 'https://raw.githubusercontent.com/mekickmicky/lab-loop/main/';
+// เลข commit ล่าสุด ใช้โหลดไฟล์ของ commit นั้นตรงๆ เพราะที่อยู่ข้างบนอาจให้ไฟล์เก่าได้ถึง 5 นาทีหลังปล่อย
+const COMMIT_URL = 'https://api.github.com/repos/mekickmicky/lab-loop/commits/main';
+const COMMIT_FILES = 'https://raw.githubusercontent.com/mekickmicky/lab-loop/';
 
 const $ = (id) => document.getElementById(id);
-const current = chrome.runtime.getManifest().version;
+const current = globalThis.chrome?.runtime?.getManifest?.().version;
 const PROBE = 'update-check.txt';
+const WAIT_MS = 15000; // เน็ตค้าง รอไม่เกินเท่านี้แล้วให้ลองใหม่
 
 const say = (text, kind = '') => { $('status').textContent = text; $('status').className = kind; };
+// จำโฟลเดอร์ที่เลือกไว้ ไม่มีไฟล์นี้ก็ยังอัปเดตได้ แค่ต้องเลือกโฟลเดอร์ใหม่
+let store = { get: async () => null, set: async () => {}, remove: async () => {} };
 class Problem extends Error {} // ข้อความที่แสดงให้ผู้ใช้อ่านได้เลย
 
 const newer = (a, b) => {
@@ -15,20 +25,36 @@ const newer = (a, b) => {
 };
 const sha256 = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-const download = async (name) => {
+const NO_NETWORK = 'ต่อ GitHub ไม่ได้ เช็คอินเทอร์เน็ตแล้วลองใหม่ ถ้ายังไม่ได้ให้ลงเองตามวิธีด้านล่าง';
+const get = (url, headers) => fetch(url, { cache: 'no-store', headers, signal: AbortSignal.timeout(WAIT_MS) });
+const download = async (name, base) => {
   let response;
-  try { response = await fetch(new URL(name, UPDATE_URL), { cache: 'no-store' }); } catch { throw new Problem('ต่ออินเทอร์เน็ตหรือที่เก็บไฟล์ไม่ได้ ลองใหม่อีกครั้ง'); }
-  if (!response.ok) throw new Problem(`โหลด ${name} ไม่ได้ (${response.status}) ลองใหม่อีกครั้ง`);
-  return response.arrayBuffer();
+  try {
+    response = await get(new URL(name, base));
+    if (response.ok) return await response.arrayBuffer();
+  } catch { throw new Problem(NO_NETWORK); }
+  if (response.status === 429) throw new Problem('GitHub จำกัดการโหลดจากเน็ตนี้ชั่วคราว (429) รอสักครู่แล้วลองใหม่ หรือลงเองตามวิธีด้านล่าง');
+  throw new Problem(`โหลด ${name} ไม่ได้ (${response.status}) ลองใหม่อีกครั้ง หรือลงเองตามวิธีด้านล่าง`);
+};
+// ที่อยู่ของ commit ล่าสุด ถามไม่ได้ก็ใช้ที่อยู่ปกติ
+const findBase = async () => {
+  try {
+    const response = await get(COMMIT_URL, { Accept: 'application/vnd.github.sha' });
+    const commit = response.ok ? (await response.text()).trim() : '';
+    if (/^[0-9a-f]{40}$/.test(commit)) return `${COMMIT_FILES}${commit}/`;
+    console.error('ถามเลข commit ล่าสุดไม่ได้ ใช้ที่อยู่ปกติแทน', response.status);
+  } catch (error) { console.error('ถามเลข commit ล่าสุดไม่ได้ ใช้ที่อยู่ปกติแทน', error); }
+  return UPDATE_URL;
 };
 const readLatest = async () => {
+  const base = await findBase();
   let latest;
-  try { latest = JSON.parse(new TextDecoder().decode(await download('latest.json'))); } catch (error) { if (error instanceof Problem) throw error; }
+  try { latest = JSON.parse(new TextDecoder().decode(await download('latest.json', base))); } catch (error) { if (error instanceof Problem) throw error; }
   const names = Object.keys(latest?.files || {});
   if (!/^\d+(\.\d+)*$/.test(latest?.version || '') || !names.includes('manifest.json') || !names.every((n) => /^[a-z0-9][\w-]*(\.[\w-]+)+$/i.test(n))) {
     throw new Problem('ข้อมูลเวอร์ชันล่าสุดไม่ถูกต้อง');
   }
-  return latest;
+  return { ...latest, base };
 };
 
 const read = async (dir, name) => {
@@ -75,7 +101,7 @@ const install = async (latest) => {
   // manifest.json ไว้ท้ายสุด
   const names = Object.keys(latest.files).sort((a, b) => (a === 'manifest.json') - (b === 'manifest.json'));
   const files = await Promise.all(names.map(async (name) => {
-    const bytes = await download(name);
+    const bytes = await download(name, latest.base);
     if ((await sha256(bytes)) !== latest.files[name]) throw new Problem(`ไฟล์ ${name} ยังไม่ตรงกับเวอร์ชันล่าสุด รอสัก 5 นาทีแล้วลองใหม่`);
     return { name, bytes };
   }));
@@ -93,28 +119,49 @@ const install = async (latest) => {
   chrome.runtime.reload();
 };
 
-const check = async () => {
-  $('versions').textContent = `เวอร์ชันที่ใช้อยู่ ${current}`;
-  const updatedTo = await store.get('updatedTo');
-  if (updatedTo) {
-    await store.remove('updatedTo');
-    if (updatedTo === current) { say(`✅ อัปเดตเป็น ${current} แล้ว\nรีเฟรชหน้าเกมทุกหน้าเพื่อใช้เวอร์ชันใหม่`, 'good'); return; }
-  }
-  if (!UPDATE_URL) { say('ยังไม่ได้ตั้งที่อยู่สำหรับโหลดเวอร์ชันใหม่', 'bad'); return; }
-  say('กำลังเช็คเวอร์ชันล่าสุด…');
-  const latest = await readLatest();
-  $('versions').textContent = `เวอร์ชันที่ใช้อยู่ ${current} · ล่าสุด ${latest.version}`;
-  if (!newer(latest.version, current)) { say('ใช้เวอร์ชันล่าสุดอยู่แล้ว', 'good'); return; }
-  say(`มีเวอร์ชันใหม่ ${latest.version}`);
-  const button = $('go');
-  button.textContent = `อัปเดตเป็น ${latest.version}`;
-  button.hidden = false;
-  $('hint').hidden = !!(await store.get('folder'));
+const button = $('go');
+const fail = (error) => {
+  if (!(error instanceof Problem)) console.error(error);
+  say(error instanceof Problem ? error.message : `ผิดพลาด: ${error.message}`, 'bad');
+  $('manual').open = true;
+};
+// ปุ่มอยู่บนหน้าเสมอ: มีของใหม่คือปุ่มอัปเดต นอกนั้นคือปุ่มเช็คอีกครั้ง
+const offer = (text, action) => {
+  button.textContent = text;
+  button.disabled = false;
   button.onclick = async () => {
     button.disabled = true;
-    try { await install(latest); } catch (error) { fail(error); $('hint').hidden = !!(await store.get('folder')); }
+    try { await action(); } catch (error) { fail(error); }
     button.disabled = false;
   };
 };
-const fail = (error) => { if (!(error instanceof Problem)) console.error(error); say(error instanceof Problem ? error.message : `ผิดพลาด: ${error.message}`, 'bad'); };
-check().catch(fail);
+const rememberFolder = () => store.get('folder').catch(() => null); // อ่านไม่ได้ก็แค่ให้เลือกโฟลเดอร์ใหม่
+
+const check = async () => {
+  $('versions').textContent = `เวอร์ชันที่ใช้อยู่ ${current}`;
+  $('hint').hidden = true;
+  offer('เช็คอีกครั้ง', check);
+  button.disabled = true;
+  say('กำลังเช็คเวอร์ชันล่าสุด…');
+  const latest = await readLatest();
+  $('versions').textContent = `เวอร์ชันที่ใช้อยู่ ${current} · ล่าสุด ${latest.version}`;
+  if (!newer(latest.version, current)) { say('ใช้เวอร์ชันล่าสุดอยู่แล้ว ถ้าเพิ่งมีเวอร์ชันใหม่ รอสัก 5 นาทีแล้วเช็คอีกครั้ง', 'good'); return; }
+  say(`มีเวอร์ชันใหม่ ${latest.version}`);
+  $('hint').hidden = !!(await rememberFolder());
+  offer(`อัปเดตเป็น ${latest.version}`, async () => {
+    try { await install(latest); } finally { $('hint').hidden = !!(await rememberFolder()); }
+  });
+};
+const start = async () => {
+  if (!current) throw new Problem('หน้านี้ถูกเปิดเป็นไฟล์ตรงๆ จึงอัปเดตให้ไม่ได้\nให้เปิดจากปุ่ม 🔄 อัปเดต ในแผง Lab Loop หรือลงเองตามวิธีด้านล่าง');
+  try { ({ store } = await import('./update-store.js')); } catch (error) { console.error(error); }
+  const updatedTo = await store.get('updatedTo').catch(() => null);
+  if (updatedTo) await store.remove('updatedTo').catch(() => {});
+  if (updatedTo !== current) { await check(); return; }
+  $('versions').textContent = `เวอร์ชันที่ใช้อยู่ ${current}`;
+  say(`✅ อัปเดตเป็น ${current} แล้ว\nรีเฟรชหน้าเกมทุกหน้าเพื่อใช้เวอร์ชันใหม่`, 'good');
+  offer('เช็คอีกครั้ง', check);
+};
+button.onclick = () => location.reload();
+start().catch(fail).finally(() => { button.disabled = false; });
+})();
