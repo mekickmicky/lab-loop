@@ -305,7 +305,8 @@
   let walk = null;
   const OFFSETS = [[0, 0], [0, 48], [-48, 0], [48, 0], [0, -48]];
   const walkTo = (map, target, name) => {
-    if (map === LAB) { tapWalk(target, name); return; }
+    // ไปหีบใช้มินิแมพ เกมหาทางให้ทั้งเส้น ส่วนการแตะพื้นไปได้แค่จุดที่เห็นในจอ จึงหลงในมุมที่ทางออกอยู่คนละทิศกับหีบ
+    if (map === LAB && name !== 'chest') { tapWalk(target, name); return; }
     const now = Date.now();
     const me = position();
     if (!me) return;
@@ -526,7 +527,10 @@
   // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
   // เกมปิดเองเมื่อเปิดหน้าต่างหีบ กดเกิดจุดเดิม หรือแตะโดนของที่ไม่ใช่พื้น
   // ยกเว้นช่วงเปิดหีบที่เกมบังคับให้ยืนนิ่ง ถ้าเปิดตอนนั้นบอทอาจเดินแล้วหีบไม่เปิด
-  const checkAuto = () => {
+  const checkAuto = (opt) => {
+    // คลิกมินิแมพแล้วเกมปิด Auto เอง ถ้าเปิดคืนระหว่างเดินไปหีบ เกมจะเลิกเดิน
+    const chest = opt.role && bossChest();
+    if (chest && !chest.locked && !chest.short && !chest.opened && !chest.spent && walk?.key.startsWith(`${LAB}:`)) return;
     if (isAuto() || self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
     if (shown(document.getElementById('depths-chest'))) return;
     if (due('auto', CFG.autoCheckMs)) setAuto(true);
@@ -750,7 +754,7 @@
       if (here === LAB && lastPlace !== LAB) { run = newRun(); wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
       lastPlace = here;
     }
-    if (here === LAB && opt.checkAuto) checkAuto();
+    if (here === LAB && opt.checkAuto) checkAuto(opt);
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
     if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
     if (!opt.role && (opt.priest || opt.healer)) {
