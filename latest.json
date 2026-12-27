@@ -1,11 +1,11 @@
 {
-  "version": "1.0.16",
+  "version": "1.0.17",
   "files": {
-    "README.md": "f78666256405da24e83bc204c670aefbe5f9b8740a6663c7ab5af77191f4568c",
+    "README.md": "3ce6805d6a12be20d4ba9096929d562099cb137fe97056859fb7009cee0ff154",
     "background.js": "17143ac0153b32bfa754d23ad88b68a96200c2cdff824751bce9c969cb5ad51d",
     "bridge.js": "cb2899e2f24b8daf78c8bab0c72f4f2f8618fc51e7e0606f0b73319283716321",
-    "lab-loop.js": "4443861332f63d8ae3bb9a25c7d72c6e1cb51f498331e660dfef4b65f3e116c7",
-    "manifest.json": "0d230cdd590d0fad98114d712c6b4145969d153e56397ba2660c8ba2099d834d",
+    "lab-loop.js": "42b5aea630a93532455227e7cb051b97fd1ee34b9f473092d465dbdf9aacc961",
+    "manifest.json": "d1acfd692a9fcb6474788d500e206088b6df989258fe5de99d675ad5f4e5a3ff",
     "update-store.js": "3f799044b19588dbf015d24b6ad7358cebed8325a5286ede296bd0603ebc292b",
     "update.html": "7b1fb88edfe3d73e20dc05361c360aca69164b2b6aa5ed0a7674034914ed76fa",
     "update.js": "fe86cb9551053c9026ade6560799a635c505600ae33a067ee7369a95092f0b54"

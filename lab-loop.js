@@ -8,6 +8,7 @@
   const CFG = {
     tickMs: 500,
     autoCheckMs: 3000, // toggle เช็ค Auto: กดเปิดห่างกันอย่างน้อยเท่านี้
+    autoOutsideMs: 5000, // ออกจากแล็บแล้วเฝ้าให้ Auto ดับอย่างน้อยเท่านี้
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
     selfReviveRetryMs: 3000, // พระ: กดเกิดจุดเดิมแล้วยังไม่ฟื้น กดซ้ำห่างกันเท่าไร
@@ -537,23 +538,39 @@
     return selfRevives > 3 ? '⚠️ กดเกิดจุดเดิมแล้วไม่ฟื้น Silver อาจไม่พอ' : (opt.priest ? 'พระ: กดเกิดจุดเดิม' : 'ตายหมดทั้งตี้ กดเกิดด้วยเงินตัวเอง');
   };
 
-  // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
+  // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ช่วงตีดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
+  // บอสตายแล้วไม่เปิดอีกจนออก: เดินไปหีบ เปิดหีบ รับของ และกดออก ไม่ใช้ Auto
   // เกมปิดเองเมื่อเปิดหน้าต่างหีบ กดเกิดจุดเดิม หรือแตะโดนของที่ไม่ใช่พื้น
   // ยกเว้นช่วงเปิดหีบที่เกมบังคับให้ยืนนิ่ง ถ้าเปิดตอนนั้นบอทอาจเดินแล้วหีบไม่เปิด
-  const checkAuto = (opt) => {
-    // คลิกมินิแมพแล้วเกมปิด Auto เอง ถ้าเปิดคืนระหว่างเดินไปหีบ เกมจะเลิกเดิน
-    const chest = opt.role && bossChest();
-    if (chest && !chest.locked && !chest.short && !chest.opened && !chest.spent && walk?.key.startsWith(`${LAB}:`)) return;
+  const checkAuto = () => {
+    // รีเฟรชหน้าตอนหีบโผล่แล้วจะไม่เคยเห็นช่วงตี จึงดูด้วยว่ากำลังเดินไปหีบหรือหีบเปิดแล้ว
+    const chest = bossChest();
+    const atChest = chest && !chest.locked && !chest.short && (chest.opened || run.openClickedAt || walk?.key.startsWith(`${LAB}:`));
+    if (labEnded() || atChest) {
+      if (isAuto() && due('autoOff', 1000)) setAuto(false);
+      return;
+    }
     if (isAuto() || self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
     if (shown(document.getElementById('depths-chest'))) return;
     if (due('auto', CFG.autoCheckMs)) setAuto(true);
+  };
+
+  // ออกจากแล็บแล้ว Auto ต้องไม่ติดไปทำงานต่อที่แมพอื่น ดับแล้วก็ไม่ยุ่งอีก ผู้ใช้ยังเปิดเองนอกแล็บได้
+  let autoFromLab = false;
+  let outsideAt = 0;
+  const stopAutoOutside = (here, opt) => {
+    if (here === LAB) { autoFromLab = opt.checkAuto; outsideAt = 0; return; }
+    if (!autoFromLab || !here) return;
+    outsideAt ||= Date.now();
+    if (isAuto()) { if (due('autoOff', 1000)) setAuto(false); return; }
+    // เปลี่ยนแมพแล้วเกมอาจเปิดปุ่มกลับมาช้า เฝ้าต่ออีกครู่
+    if (Date.now() - outsideAt >= CFG.autoOutsideMs) autoFromLab = false;
   };
 
   const labStep = (opt) => {
     const now = Date.now();
     const depths = self.depths;
     const claim = document.getElementById('chest-reward-claim');
-    if (depths && (!bossChest() || bossChest().locked)) run.fought = true;
 
     if (ready(claim)) {
       if (isChestReward()) {
@@ -677,7 +694,7 @@
       <label>ลูกทีม<input type="checkbox" id="member"></label>
       <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
-      <label title="ในห้องแล็บ Auto ดับเมื่อไรเปิดคืนให้ ปิด toggle นี้คือไม่กดปุ่ม Auto ในห้องแล็บเลย">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
+      <label title="เปิด Auto เฉพาะตอนตีในห้องแล็บ บอสตายแล้วหรือออกจากแล็บจะไม่ใช้ Auto ปิด toggle นี้คือไม่กดปุ่ม Auto ในห้องแล็บเลย">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
@@ -771,7 +788,9 @@
       if (here === LAB && lastPlace !== LAB) { run = newRun(); wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
       lastPlace = here;
     }
-    if (here === LAB && opt.checkAuto) checkAuto(opt);
+    if (here === LAB && self.depths && (!bossChest() || bossChest().locked)) run.fought = true;
+    stopAutoOutside(here, opt);
+    if (here === LAB && opt.checkAuto) checkAuto();
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
     if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
     if (!opt.role && (opt.priest || opt.healer)) {
