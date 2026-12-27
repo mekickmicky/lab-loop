@@ -390,7 +390,7 @@
   };
 
   // ---- ขั้นตอนในดัน ----
-  const newRun = () => ({ fought: false, endedAt: 0, phaseAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
+  const newRun = () => ({ fought: false, phaseAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
   let run = newRun();
 
   // ทั้งสองชั้นมีหีบใบเดียวในห้องสุดท้าย ทุกคนเปิดหีบของตัวเอง
@@ -410,7 +410,7 @@
   const bossRoom = () => (self.depths?.rooms || []).find((room) => room.kind === 'boss');
   const labEnded = () => {
     const chest = bossChest();
-    return !!bossRoom()?.clear || !!(chest && !chest.locked && !chest.short && run.fought) || !!(run.claimedAt && !bossRoom());
+    return !!bossRoom()?.clear || !!(chest && !chest.locked && !chest.short && run.fought);
   };
 
   // บอกในแผงว่าบอทออกเพราะอะไร เผื่อออกผิดจังหวะจะได้รู้สาเหตุ
@@ -601,17 +601,8 @@
     if (reviving) return reviving;
 
     const boss = bossChest();
-    const floorOne = depths?.floor !== 2;
-    // ชั้น 1 ที่เกมเปิดหีบให้เอง: ไม่มีหีบเหลือให้เดินไปเปิด รับแล้วออก ไม่มีหน้าต่างขึ้น (โควตาครบ) ก็ออก ของที่ค้างเกมส่งเข้าเมล
+    // ทั้งสองชั้นทำเหมือนกัน: เดินไปเปิดหีบ รับของ แล้วจึงออก ยังไม่เห็นหีบก็ยังไม่ออก
     const ended = labEnded();
-    if (floorOne && ended && (!boss || (boss.opened && !run.openClickedAt))) {
-      run.endedAt ||= now;
-      if (run.claimedAt) {
-        if (now - run.claimedAt < CFG.claimConfirmMs || heardAt <= run.claimedAt) return 'กดรับแล้ว กำลังยืนยัน';
-      } else if (now - run.endedAt < CFG.rewardWaitMs) return 'เคลียร์ชั้น 1 แล้ว รอหน้าต่างรับของ';
-      leave('จบชั้น 1');
-      return 'จบชั้น 1 ออกจากห้อง';
-    }
     if (boss && !boss.locked && !boss.short) {
       if (boss.opened || (boss.spent && run.openClickedAt)) {
         run.openedAt ||= now;
@@ -644,11 +635,11 @@
       }
     }
 
-    // เกมบอกว่าเคลียร์แล้วแต่ยังไม่มีหีบ ปกติคือเพิ่งเคลียร์ห้องหนึ่ง กำลังไปห้องต่อไป
-    if (depths?.phase !== 'cleared' || ended) run.phaseAt = 0;
+    // เกมบอกว่าเคลียร์แล้วแต่ยังไม่มีหีบ ปกติคือเพิ่งเคลียร์ห้องหนึ่ง กำลังไปห้องต่อไป หรือหีบกำลังจะโผล่
+    if (depths?.phase !== 'cleared' && !ended) run.phaseAt = 0;
     else run.phaseAt ||= now;
     if (run.phaseAt && now - run.phaseAt > CFG.noChestWarnMs) return '⚠️ ยังไม่เห็นหีบท้ายห้อง จึงไม่ออกเอง ถ้าจบแล้วให้กดออกเอง';
-    return `กำลังตีชั้น ${floorOne ? 1 : 2}${opt.healer ? healWarning() : ''}`;
+    return `กำลังตีชั้น ${depths?.floor === 2 ? 2 : 1}${opt.healer ? healWarning() : ''}`;
   };
 
   // ---- แผงควบคุม ----
