@@ -8,7 +8,7 @@
   const CFG = {
     tickMs: 500,
     autoCheckMs: 3000, // toggle เช็ค Auto: กดเปิดห่างกันอย่างน้อยเท่านี้
-    autoOutsideMs: 5000, // ออกจากแล็บแล้วเฝ้าให้ Auto ดับอย่างน้อยเท่านี้
+    leavingMs: 10000, // กดออกแล้วถือว่ากำลังออกนานเท่านี้ ช่วงนี้ไม่เปิด Auto
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
     selfReviveRetryMs: 3000, // พระ: กดเกิดจุดเดิมแล้วยังไม่ฟื้น กดซ้ำห่างกันเท่าไร
@@ -35,7 +35,9 @@
     skillStuckMs: 20000, // เดินไปชุบแต่ไม่ใกล้ขึ้นเลยนานเท่านี้ ถือว่าไปไม่ถึง
     detourMs: 60000, // ให้เวลาเดินอ้อมไปชุบนานสุดเท่านี้
     skillPauseMs: 10000, // ชุบคนไหนไม่ติดหรือเดินไปไม่ถึง ข้ามคนนั้นนานเท่านี้
-    npcRange: 380, // เกมให้คุยกับดร.เวกาได้ในระยะ 420
+    npcRange: 380, // เกมให้เข้าดันได้เมื่ออยู่ห่างจุดประจำของดร.เวกาไม่เกิน 420 ไม่ว่าตัวเวกาเดินไปทางไหน
+    npcNear: 120, // เดินเข้าไปใกล้เท่านี้ก่อน เวกาจะหยุดเดิน
+    npcTries: 4, // อยู่ในระยะแล้วแต่เข้าใกล้กว่านี้ไม่ได้ คลิกเดินครบเท่านี้ให้เริ่มเลย
   };
   const LAB = 'clonelab';
   const TOWN = 'neon';
@@ -91,7 +93,7 @@
     const hasSelf = msg.self && typeof msg.self === 'object' && !Array.isArray(msg.self);
     if (!hasSelf && !Array.isArray(msg.unset)) return;
     // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็มมาอีกครั้ง
-    if (ws !== socket) { if (!hasSelf) return; socket = ws; self = {}; }
+    if (ws !== socket) { if (!hasSelf) return; socket = ws; self = {}; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
     if (hasSelf) Object.assign(self, msg.self);
     // ปุ่มชุบของดัน สิทธิ์ลดลงคือชุบสำเร็จ
     const left = self.depths?.revives;
@@ -352,6 +354,7 @@
   // ---- ขั้นตอนในเมือง ----
   let lastPlace = '';
   let leftLabAt = 0;
+  let atNpc = false;
   const townStep = (opt) => {
     run = newRun();
     if (self.deadUntil) {
@@ -366,14 +369,21 @@
     if (shown(document.getElementById('lab-ready-window'))) return 'รอทุกคนกดพร้อม';
     const me = position();
     if (!me) return 'รอพิกัดตัวละคร';
-    if (dist(me, NPC) > CFG.npcRange) { walkTo(TOWN, NPC); return 'เดินกลับไปหาดร.เวกา'; }
+    // ถึงตัวแล้วขยับนิดหน่อยไม่ต้องเดินใหม่ หลุดระยะเข้าดันเมื่อไรค่อยเดินกลับ
+    const away = dist(me, NPC);
+    if (away > CFG.npcRange) atNpc = false;
+    if (!atNpc && (away <= CFG.npcNear || (away <= CFG.npcRange && walk?.tries >= CFG.npcTries))) { atNpc = true; walk = null; }
+    if (!atNpc) { walkTo(TOWN, NPC); return 'เดินกลับไปหาดร.เวกา'; }
     if (opt.role !== 'leader') return 'รอหัวหน้าพาเข้า';
     const enter = document.getElementById('dungeon-enter');
     if (!shown(document.getElementById('dungeon-window'))) {
       const wait = CFG.backToTownMs - (Date.now() - leftLabAt);
       if (wait > 0) return `กลับมาแล้ว เริ่มรอบใหม่ใน ${Math.ceil(wait / 1000)} วิ`;
-      if (due('talk', 3000)) press('action', 'Space');
-      return 'กด Space คุยกับดร.เวกา';
+      // เปิดด้วยปุ่มเมนูของเกม ห้ามกด Space ในเมือง เพราะถ้าเกมไม่นับว่าคุยกับเวกา จะกลายเป็นไปตีมอนใกล้ๆ
+      const menu = document.querySelector('[data-toggle="dungeon-window"]');
+      if (!menu) return '⚠️ ไม่เจอปุ่มดันเจี้ยนของเกม เปิดหน้าต่างดันเจี้ยนเองก่อน';
+      if (due('talk', 3000)) menu.click();
+      return 'เปิดหน้าต่างดันเจี้ยน';
     }
     // ชั้น 1 กับชั้น 2 เป็นคนละดัน เลือกให้ตรงกับแผงก่อน ยังไม่ตรงห้ามกดเข้า
     const pressed = (el) => el.getAttribute('aria-pressed') === 'true';
@@ -384,6 +394,8 @@
     if (!pressed(floor)) { if (due('floor', 1000)) floor.click(); return `เลือกชั้น ${opt.floor}`; }
     const named = enter.textContent.match(/ชั้น\s*(\d)/)?.[1];
     if (named && Number(named) !== opt.floor) return `รอปุ่มเข้าเปลี่ยนเป็นชั้น ${opt.floor}`;
+    // เกมบอกว่ายังอยู่ไกลเวกา ปุ่มจะเป็น "เดินไปหา" ไม่ใช่ปุ่มเข้า กดแล้วเกมพาเดินไปและเปิดหน้าต่างให้เอง
+    if (enter.textContent.includes('🧭')) { if (ready(enter) && due('enter', CFG.enterRetryMs)) enter.click(); return 'ให้เกมพาเดินไปหาดร.เวกา'; }
     // มีกี่คนก็เข้าได้ เกมปิดปุ่มไว้เองจนกว่าทุกคนในตี้จะมาครบ
     if (!ready(enter)) return 'รอเพื่อนในตี้มาครบ';
     if (due('enter', CFG.enterRetryMs)) enter.click();
@@ -391,7 +403,7 @@
   };
 
   // ---- ขั้นตอนในดัน ----
-  const newRun = () => ({ fought: false, phaseAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
+  const newRun = () => ({ fought: false, ended: false, leavingAt: 0, phaseAt: 0, chestSeenAt: 0, openClickedAt: 0, openedAt: 0, claimedAt: 0, claims: 0, rewardSeenAt: 0, allDeadAt: 0, deadSeen: {}, reviving: null, fallen: {}, skill: null, skipped: {} });
   let run = newRun();
 
   // ทั้งสองชั้นมีหีบใบเดียวในห้องสุดท้าย ทุกคนเปิดหีบของตัวเอง
@@ -539,15 +551,20 @@
   };
 
   // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ช่วงตีดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
-  // บอสตายแล้วไม่เปิดอีกจนออก: เดินไปหีบ เปิดหีบ รับของ และกดออก ไม่ใช้ Auto
+  // บอสตายแล้วปิด Auto และไม่เปิดอีกจนกว่าจะเข้าแล็บรอบใหม่: เดินไปหีบ เปิดหีบ รับของ กดออก และอยู่ข้างนอก
   // เกมปิดเองเมื่อเปิดหน้าต่างหีบ กดเกิดจุดเดิม หรือแตะโดนของที่ไม่ใช่พื้น
   // ยกเว้นช่วงเปิดหีบที่เกมบังคับให้ยืนนิ่ง ถ้าเปิดตอนนั้นบอทอาจเดินแล้วหีบไม่เปิด
   const checkAuto = () => {
     // รีเฟรชหน้าตอนหีบโผล่แล้วจะไม่เคยเห็นช่วงตี จึงดูด้วยว่ากำลังเดินไปหีบหรือหีบเปิดแล้ว
     const chest = bossChest();
     const atChest = chest && !chest.locked && !chest.short && (chest.opened || run.openClickedAt || walk?.key.startsWith(`${LAB}:`));
-    if (labEnded() || atChest) {
-      if (isAuto() && due('autoOff', 1000)) setAuto(false);
+    // ตอนกำลังย้ายแมพออก ข้อมูลดันหายไปก่อนที่ชื่อแมพบนจอจะเปลี่ยน ถ้าไม่จำว่าจบแล้วจะนึกว่ายังตีอยู่แล้วเปิด Auto ติดออกไป
+    // จำเฉพาะรอบที่เห็นช่วงตีแล้ว และยกเลิกเมื่อเกมบอกว่าห้องบอสยังไม่เคลียร์ (ข้อมูลที่ค้างมาจากรอบก่อน)
+    if (run.fought && (labEnded() || atChest)) run.ended = true;
+    else if (bossRoom() && !bossRoom().clear && !chest) run.ended = false;
+    const gone = self.area && self.area !== LAB;
+    if (gone || run.ended || labEnded() || atChest || Date.now() - run.leavingAt < CFG.leavingMs) {
+      if (isAuto()) setAuto(false);
       return;
     }
     if (isAuto() || self.deadUntil || self.depths?.opening || Date.now() - (last.open ?? -Infinity) < CFG.openHoldMs) return;
@@ -555,16 +572,19 @@
     if (due('auto', CFG.autoCheckMs)) setAuto(true);
   };
 
-  // ออกจากแล็บแล้ว Auto ต้องไม่ติดไปทำงานต่อที่แมพอื่น ดับแล้วก็ไม่ยุ่งอีก ผู้ใช้ยังเปิดเองนอกแล็บได้
+  // กดยืนยันออก ไม่ว่า extension หรือคนเป็นคนกด ปิด Auto ก่อนออก จะได้ไม่ติดไปตีมอนข้างนอก
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest('#dungeon-leave-ask .pw-btn.blue')) return;
+    if (area() !== LAB || !settings().checkAuto) return;
+    run.leavingAt = Date.now();
+    if (isAuto()) setAuto(false);
+  }, true);
+
+  // ออกจากแล็บแล้วปิด Auto ไว้ตลอดจนกว่าจะเข้าแล็บรอบใหม่ อยากใช้ Auto ที่แมพอื่นให้ปิด toggle เช็ค Auto ก่อน
   let autoFromLab = false;
-  let outsideAt = 0;
   const stopAutoOutside = (here, opt) => {
-    if (here === LAB) { autoFromLab = opt.checkAuto; outsideAt = 0; return; }
-    if (!autoFromLab || !here) return;
-    outsideAt ||= Date.now();
-    if (isAuto()) { if (due('autoOff', 1000)) setAuto(false); return; }
-    // เปลี่ยนแมพแล้วเกมอาจเปิดปุ่มกลับมาช้า เฝ้าต่ออีกครู่
-    if (Date.now() - outsideAt >= CFG.autoOutsideMs) autoFromLab = false;
+    if (here === LAB) { autoFromLab = true; return; }
+    if (autoFromLab && here && opt.checkAuto && isAuto()) setAuto(false);
   };
 
   const labStep = (opt) => {
@@ -694,7 +714,7 @@
       <label>ลูกทีม<input type="checkbox" id="member"></label>
       <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
-      <label title="เปิด Auto เฉพาะตอนตีในห้องแล็บ บอสตายแล้วหรือออกจากแล็บจะไม่ใช้ Auto ปิด toggle นี้คือไม่กดปุ่ม Auto ในห้องแล็บเลย">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
+      <label title="เปิด Auto เฉพาะตอนตีในห้องแล็บ บอสตายแล้วปิด Auto ไว้จนกว่าจะเข้าแล็บรอบใหม่ อยากใช้ Auto ที่แมพอื่นให้ปิด toggle นี้ก่อน">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
@@ -785,9 +805,9 @@
     const here = area();
     if (here === LAB || here === TOWN) {
       if (here === TOWN && lastPlace === LAB) leftLabAt = Date.now();
-      if (here === LAB && lastPlace !== LAB) { run = newRun(); wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
+      if (here === LAB && lastPlace !== LAB) { run = newRun(); atNpc = false; wipes.count = 0; wipes.down = false; heal.count = 0; heal.revives = self.depths?.revives ?? null; }
       lastPlace = here;
-    }
+    } else if (here && lastPlace === LAB) lastPlace = here; // ออกไปแมพอื่น เข้าแล็บครั้งหน้าต้องนับเป็นรอบใหม่
     if (here === LAB && self.depths && (!bossChest() || bossChest().locked)) run.fought = true;
     stopAutoOutside(here, opt);
     if (here === LAB && opt.checkAuto) checkAuto();
