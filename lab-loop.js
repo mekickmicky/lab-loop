@@ -1,5 +1,6 @@
 // Lab Loop: วนลงดัน Clone Laboratory
-// อ่านสถานะจากข้อความที่เกมได้รับอยู่แล้ว (อ่านอย่างเดียว) แล้วสั่งงานผ่านปุ่ม คีย์บอร์ด และมินิแมพของเกม ไม่ส่ง packet เอง
+// อ่านสถานะจากข้อความที่เกมได้รับอยู่แล้ว (อ่านอย่างเดียว) แล้วสั่งงานผ่านปุ่ม คีย์บอร์ด และมินิแมพของเกม
+// ยกเว้น Auto Dash ที่ส่งคำสั่ง dash (และคำสั่งเดินเดิมซ้ำหลัง dash) ผ่าน WebSocket ของเกมโดยตรง
 (() => {
   'use strict';
   if (window.__labLoop) return;
@@ -8,6 +9,17 @@
   const CFG = {
     tickMs: 500,
     autoCheckMs: 3000, // toggle เช็ค Auto: กดเปิดห่างกันอย่างน้อยเท่านี้
+    huntTickMs: 50, // ลำดับตีมอน: ดูเป้าถี่เท่านี้
+    huntPressMs: 100, // กด Ctrl เปลี่ยนเป้าห่างกันอย่างน้อยเท่านี้
+    huntSlowMs: 400, // แถบเป้าหมายยังไม่เปลี่ยนหลังกด รอได้นานสุดเท่านี้ก่อนกดซ้ำ
+    huntHoldMs: 2500, // ตีตัวที่เลือกมานานเท่านี้แล้วเป้าหลุด จึงถือว่าเดินไปไม่ถึง
+    huntPauseMs: 4000, // กดวนครบแล้วไม่เจอ พักเท่านี้ก่อนหาใหม่
+    huntSkipMs: 15000, // เลือกแล้วบอทเดินไปไม่ถึง ข้ามตัวนั้นเท่านี้
+    dashTickMs: 100, // Auto Dash: เช็คถี่เท่านี้
+    dashEveryMs: 2100, // คูลดาวน์ dash ของเกมคือ 2 วินาที เผื่อเวลาเน็ตแกว่ง
+    dashClearMs: 500, // ไม่มีเป้าขึ้นต่อเนื่องนานเท่านี้ก่อน dash จะได้ไม่พุ่งออกระหว่างเปลี่ยนตัว
+    dashRoom: 160, // dash ไป 120 พิกเซล จุดหมายใกล้กว่านี้ไม่ dash จะได้ไม่เลยจุด
+    dashResumeMs: 250, // dash แล้วสั่งเดินไปจุดเดิมต่อ
     leavingMs: 10000, // กดออกแล้วถือว่ากำลังออกนานเท่านี้ ช่วงนี้ไม่เปิด Auto
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
@@ -76,9 +88,47 @@
     if (down && !wipes.down) wipes.count += 1;
     wipes.down = down;
   };
+  // มอนที่อยู่รอบตัว จากข้อความของเกม ใช้ดูว่ามีตัวที่อยากตีก่อนในจอไหม จะได้ไม่กดเปลี่ยนเป้าเปล่าๆ
+  const JOBS = [
+    ['swordman', 'Swordsman'], ['mage', 'Mage'], ['archer', 'Archer'], ['acolyte', 'Cleric'], ['merchant', 'Merchant'], ['thief', 'Thief'],
+    ['nekobaku', 'Nekobaku'], ['templar', 'Templar'], ['kensei', 'Kensei'], ['ironfist', 'Iron Fist'], ['harvestknight', 'HarvestKnight'],
+    ['mamushi', 'Mamushi'], ['sinister', 'Sinister'], ['necromancer', 'Necromancer'], ['king', 'The King'],
+  ];
+  const BASE_JOBS = 6; // ที่เหลือคืออาชีพขั้นสูง
+  const jobName = (job) => JOBS.find(([id]) => id === job)?.[1] || job;
+  const mobJobs = new Map(); // เลขมอน -> อาชีพของโคลน
+  const mobsAt = new Map(); // เลขมอน -> { x, y, hp, alive }
+  let mobArea = '';
+  const readMobs = (msg) => {
+    if (msg.v !== undefined) mobsAt.clear();
+    if (self.area !== mobArea) { mobArea = self.area; mobJobs.clear(); mobsAt.clear(); }
+    for (const mob of Array.isArray(msg.mobInfo) ? msg.mobInfo : []) {
+      const job = /^clone-([a-z]+)/.exec(mob?.key || '')?.[1];
+      if (job) mobJobs.set(mob.id, job); else mobJobs.delete(mob?.id);
+    }
+    for (const id of Array.isArray(msg.mg) ? msg.mg : []) mobsAt.delete(id);
+    for (const row of Array.isArray(msg.mobs) ? msg.mobs : []) {
+      if (!Array.isArray(row)) continue;
+      const [id, x, y, hp, alive, , to] = row;
+      // กำลังเดินอยู่ เกมบอกจุดปลายทางมาครั้งเดียว
+      mobsAt.set(id, { x: Array.isArray(to) ? to[0] : x, y: Array.isArray(to) ? to[1] : y, hp, alive: !!alive });
+    }
+  };
+  // ตำแหน่งล่าสุดของตัวเองที่เซิร์ฟเวอร์บอก ใช้ดูว่ากำลังเดินไปทางไหน
+  const steps = [];
+  // คำสั่งเดินล่าสุดที่เกมส่งออกไป และเวลาที่ dash ล่าสุด (รวมที่ผู้ใช้กดเอง)
+  const sent = { ws: null, type: '', move: null, serial: 0, dashAt: 0 };
+  const onSend = (ws, data) => {
+    if (typeof data !== 'string' || !/"type":"(move|stop|attack|attackPlayer|pickup|travel|dash)"/.test(data)) return;
+    let msg;
+    try { msg = JSON.parse(data); } catch { return; }
+    if (msg.type === 'dash') { sent.dashAt = Date.now(); return; }
+    sent.ws = ws; sent.type = msg.type; sent.serial += 1;
+    sent.move = msg.type === 'move' && Number.isFinite(msg.x) && Number.isFinite(msg.y) ? msg : null;
+  };
   const onMessage = (ws, data) => {
     if (ws === socket) heardAt = Date.now();
-    if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows)"/.test(data)) return;
+    if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows|mobs|mobInfo|mg)"/.test(data)) return;
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
@@ -91,14 +141,19 @@
     // เกมเริ่มคูลดาวน์สกิลชุบเมื่อร่ายสำเร็จเท่านั้น
     if (msg.cdRows?.set?.divineprotection) heal.count += 1;
     const hasSelf = msg.self && typeof msg.self === 'object' && !Array.isArray(msg.self);
-    if (!hasSelf && !Array.isArray(msg.unset)) return;
+    if (!hasSelf && !Array.isArray(msg.unset) && !msg.mobs && !msg.mobInfo && !msg.mg) return;
     // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็มมาอีกครั้ง
-    if (ws !== socket) { if (!hasSelf) return; socket = ws; self = {}; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
+    if (ws !== socket) { if (!hasSelf) return; socket = ws; self = {}; steps.length = 0; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
     if (hasSelf) Object.assign(self, msg.self);
+    if (hasSelf && (msg.self.x !== undefined || msg.self.y !== undefined) && Number.isFinite(self.x) && Number.isFinite(self.y)) {
+      steps.push({ t: Date.now(), x: self.x, y: self.y });
+      if (steps.length > 60) steps.shift();
+    }
     // ปุ่มชุบของดัน สิทธิ์ลดลงคือชุบสำเร็จ
     const left = self.depths?.revives;
     if (Number.isFinite(left)) { if (heal.revives !== null && left < heal.revives) heal.count += heal.revives - left; heal.revives = left; }
     for (const key of msg.unset || []) delete self[key];
+    readMobs(msg);
     if (msg.self?.depths) countWipe();
   };
   const NativeWebSocket = window.WebSocket;
@@ -106,6 +161,8 @@
     construct(target, args, newTarget) {
       const ws = Reflect.construct(target, args, newTarget);
       try { ws.addEventListener('message', (event) => onMessage(ws, event.data)); } catch {}
+      const send = ws.send;
+      ws.send = function (data) { try { onSend(ws, data); } catch {} return send.call(ws, data); };
       return ws;
     },
   });
@@ -128,13 +185,13 @@
     last[name] = now;
     return true;
   };
-  const press = (action, fallback) => {
+  const press = (action, fallback, holdMs = 60) => {
     let code = fallback;
     try { code = JSON.parse(localStorage.getItem('pixelrpg.keybinds.v1'))?.key?.[action] || fallback; } catch {}
-    const key = code === 'Space' ? ' ' : code.replace(/^Key/, '').toLowerCase();
+    const key = code === 'Space' ? ' ' : /^Control/.test(code) ? 'Control' : code.replace(/^Key/, '').toLowerCase();
     const fire = (type) => document.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
     fire('keydown');
-    setTimeout(() => fire('keyup'), 60);
+    setTimeout(() => fire('keyup'), holdMs);
   };
   const area = () => {
     const name = ($('.minimap-name')?.textContent || '').toLowerCase();
@@ -330,7 +387,7 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'healer', 'wipeLeave'];
+  const SWITCHES = ['priest', 'healer', 'wipeLeave', 'dash'];
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
@@ -339,9 +396,10 @@
     for (const name of SWITCHES) opt[name] = saved[name] === true;
     // ชั้นที่หัวหน้าพาเข้า ค่าเดิมก่อนเกมแยกดัน: เปิด "ลงแค่ชั้น 1" คือชั้น 1 ปิดไว้คือลงถึงชั้น 2
     opt.floor = saved.floor ?? (saved.role && saved.floorOne === false ? 2 : 1);
+    opt.hunt = Array.isArray(saved.hunt) ? saved.hunt.filter((job) => JOBS.some(([id]) => id === job)) : [];
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
     // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
-    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => opt[name]));
+    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => name !== 'dash' && opt[name]));
     return opt;
   };
   const save = (patch) => {
@@ -587,6 +645,128 @@
     if (autoFromLab && here && opt.checkAuto && isAuto()) setAuto(false);
   };
 
+  // ---- ลำดับตีมอน ----
+  // Auto เลือกเป้าให้ก่อนหนึ่งตัว ถ้าในจอมีตัวที่ลำดับสูงกว่า ให้กดปุ่มเปลี่ยนเป้าของเกม (Ctrl) วนไปจนเจอ
+  // เกมจะล็อกเป้าที่เลือกไว้จนล้มโดย Auto ไม่ดับ ตัวที่ตกลงใจแล้วจะตีจนล้มก่อน ค่อยเลือกตัวต่อไป
+  const hunt = { settled: null, presses: 0, pressAt: 0, before: null, pausedUntil: 0, skip: new Map(), autoLost: 0, blindAt: 0, saw: false, text: '' };
+  const targetNow = () => {
+    const frame = document.getElementById('target-frame');
+    if (!shown(frame)) return null; // ระหว่างห้องยังไม่มีเป้า
+    const art = frame.querySelector('.tf-portrait')?.getAttribute('style') || '';
+    const name = (frame.querySelector('.tf-name')?.textContent || '').trim();
+    const job = /clone-([a-z]+)/.exec(art)?.[1] || JOBS.find(([, label]) => name === `${label} Clone`)?.[0] || '';
+    const [hp, max] = (frame.querySelector('.tf-hp')?.textContent || '').split('/').map((part) => parseInt(part.replace(/[^0-9]/g, ''), 10));
+    return { job, name, hp: hp || 0, max: max || 0 };
+  };
+  // เลือดลดลงไม่มากคือตัวเดิมที่กำลังโดนตี ยังไม่นับว่าเปลี่ยนเป้า
+  const sameTarget = (a, b) => !!a && !!b && a.job === b.job && a.name === b.name && a.max === b.max && a.hp <= b.hp && a.hp > b.hp - b.max * 0.1;
+  const mobsOnScreen = () => {
+    const me = position();
+    const rect = gameCanvas()?.getBoundingClientRect();
+    if (!me || !rect) return [];
+    const scale = cameraScale();
+    const seen = [];
+    for (const [id, mob] of mobsAt) {
+      if (!mob.alive || !mobJobs.has(id)) continue;
+      if (Math.abs(mob.x - me.x) <= rect.width / scale / 2 && Math.abs(mob.y - me.y) <= rect.height / scale / 2) seen.push({ id, job: mobJobs.get(id), ...mob });
+    }
+    return seen;
+  };
+  const huntStep = () => {
+    const now = Date.now();
+    if (!self.id) return;
+    const list = settings().hunt;
+    const idle = (text) => { hunt.settled = null; hunt.presses = 0; hunt.text = text; };
+    if (!list.length) { hunt.text = ''; return; }
+    if (area() !== LAB || (self.area && self.area !== LAB)) { hunt.autoLost = 0; hunt.skip.clear(); hunt.pausedUntil = 0; idle('ใช้ตอนตีในห้องแล็บ'); return; }
+    if (hunt.autoLost >= 2) { idle('⚠️ กดเปลี่ยนเป้าแล้ว Auto ดับ รอบนี้จึงไม่เลือกเป้าให้ (ตั้งบอทเป็นบัฟอย่างเดียวอยู่หรือไม่)'); return; }
+    if (run.ended || labEnded() || now - run.leavingAt < CFG.leavingMs || self.deadUntil) { idle(''); return; }
+    if (!isAuto()) {
+      // ส่วนนี้ไม่ยุ่งกับปุ่ม Auto เลย บอทโหมดบัฟอย่างเดียวเกมจะปิด Auto เองเมื่อเลือกเป้า จึงเลิกกดในรอบนี้
+      if (hunt.pressAt && now - hunt.pressAt < 600) { hunt.pressAt = 0; hunt.autoLost += 1; }
+      idle('รอ Auto เปิด');
+      return;
+    }
+    if (run.skill || run.reviving) { idle('ชุบเพื่อนก่อน'); return; } // ชุบมาก่อนทุกอย่าง
+    if (now - hunt.pressAt < CFG.huntPressMs) return;
+    const target = targetNow();
+    // แถบเป้าหมายอาจเปลี่ยนช้ากว่าที่กด อ่านตอนนั้นจะได้ชื่อตัวเก่า รอให้เปลี่ยนก่อนค่อยตัดสินใจ
+    if (hunt.presses && now - hunt.pressAt < CFG.huntSlowMs && sameTarget(target, hunt.before)) return;
+    const rank = (job) => { const at = list.indexOf(job); return at < 0 ? list.length : at; };
+    const seen = mobsOnScreen();
+    const old = hunt.settled;
+    if (old && (!target || target.job !== old.job || target.max !== old.max || target.hp > old.hp + old.max * 0.2)) {
+      // เปลี่ยนเป้าทั้งที่ตัวที่เราเลือกยังไม่ล้ม แปลว่าบอทเดินไปไม่ถึง ข้ามตัวนั้นไปก่อน
+      if (old.chosen && now - old.at > CFG.huntHoldMs && mobsAt.get(old.id)?.alive) hunt.skip.set(old.id, now + CFG.huntSkipMs);
+      hunt.settled = null; hunt.presses = 0;
+    }
+    if (!target) {
+      hunt.presses = 0;
+      // มีมอนในจอแต่ไม่เห็นแถบเป้าหมายนาน ผู้ใช้อาจปิดแถบนี้ไว้ในตั้งค่าเกม
+      hunt.blindAt = seen.length && !hunt.saw ? hunt.blindAt || now : 0;
+      hunt.text = hunt.blindAt && now - hunt.blindAt > 10000 ? '⚠️ ไม่เห็นแถบเป้าหมาย เปิด "แสดงเลือดเป้าหมายที่กำลังตี (Focus)" ในตั้งค่าเกม' : 'รอเจอมอน';
+      return;
+    }
+    hunt.saw = true;
+    const label = `${target.job ? jobName(target.job) : target.name}${rank(target.job) < list.length ? ` (ลำดับ ${rank(target.job) + 1})` : ' (นอกรายการ)'}`;
+    if (hunt.settled) { hunt.settled.hp = target.hp; hunt.text = `กำลังตี ${label}`; return; }
+    const settle = () => {
+      const same = seen.filter((mob) => mob.job === target.job).sort((a, b) => Math.abs(a.hp - target.hp) - Math.abs(b.hp - target.hp))[0];
+      hunt.settled = { ...target, at: now, id: same?.id, chosen: hunt.presses > 0 };
+      hunt.presses = 0;
+      hunt.text = `กำลังตี ${label}`;
+    };
+    const best = Math.min(list.length, ...seen.filter((mob) => (hunt.skip.get(mob.id) ?? 0) <= now).map((mob) => rank(mob.job)));
+    if (best >= rank(target.job) || now < hunt.pausedUntil) { settle(); return; }
+    // เกมวนทีละตัวจากใกล้ไปไกล ให้วนได้ไม่เกินสองรอบของที่เห็น
+    if (hunt.presses >= Math.min(40, seen.length * 2 + 2)) { hunt.pausedUntil = now + CFG.huntPauseMs; settle(); return; }
+    hunt.presses += 1; hunt.pressAt = now; hunt.before = target;
+    hunt.text = `หา ${jobName(list[best])} (ลำดับ ${best + 1})`;
+    press('cycleTarget', 'ControlLeft', 30);
+  };
+
+  // ---- Auto Dash ----
+  // เดินในห้องแล็บโดยไม่มีเป้าขึ้น ให้ dash ไปทางที่กำลังเดิน ส่งคำสั่งแบบเดียวกับที่ปุ่ม Dash ของเกมส่ง
+  // ไม่กดปุ่ม Dash เพราะปุ่มนั้นล้างจุดหมายและทางเดินของบอท
+  let targetAt = 0;
+  const heading = () => {
+    const now = Date.now();
+    const recent = steps.filter((step) => now - step.t <= 900);
+    const end = recent.at(-1);
+    if (recent.length < 3 || now - end.t > 400) return null; // ยืนนิ่งอยู่ เกมไม่ส่งตำแหน่งใหม่
+    const start = recent[0];
+    const mid = recent[Math.floor(recent.length / 2)];
+    const far = dist(start, end);
+    if (far < 40 || far > 300) return null;
+    const angle = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+    const turn = Math.abs(angle(start, mid) - angle(mid, end));
+    if (Math.min(turn, Math.PI * 2 - turn) > 0.35) return null; // กำลังเลี้ยว รอให้เดินตรงก่อน
+    return { x: (end.x - start.x) / far, y: (end.y - start.y) / far };
+  };
+  const dashStep = () => {
+    const now = Date.now();
+    if (!self.id || area() !== LAB || self.area !== LAB || !settings().dash) { targetAt = now; return; }
+    if (targetNow()) { targetAt = now; hunt.saw = true; return; }
+    if (now - targetAt < CFG.dashClearMs || now - sent.dashAt < CFG.dashEveryMs) return;
+    if (run.openClickedAt || bossChest()?.opened) return; // อยู่ที่หีบแล้ว ไม่ต้องไปไหนต่อ
+    if (self.deadUntil || self.sitting || self.casting?.endsAt > now || self.depths?.opening || now - (last.open ?? -Infinity) < CFG.openHoldMs || now - run.leavingAt < CFG.leavingMs) return;
+    if ((self.statuses || []).some?.((status) => status?.noDash && status.until > now)) return;
+    // ผู้ใช้อาจปิดแถบเป้าหมายไว้ในตั้งค่าเกม มีมอนในจอแต่ไม่เคยเห็นแถบเลย จึงบอกไม่ได้ว่ากำลังตีอยู่ไหม
+    if (!hunt.saw && mobsOnScreen().length) return;
+    const ws = socket;
+    if (!ws || ws !== sent.ws || ws.readyState !== NativeWebSocket.OPEN || !sent.move) return;
+    if (dist(self, sent.move) < CFG.dashRoom) return;
+    const way = heading();
+    if (!way) return;
+    const { move, serial } = sent;
+    ws.send(JSON.stringify({ type: 'dash', x: way.x, y: way.y }));
+    steps.length = 0;
+    // เกมไม่รู้ว่าเรา dash จึงไม่ส่งคำสั่งเดินซ้ำให้ ถ้ายังไม่มีคำสั่งใหม่ ให้เดินไปจุดเดิมต่อ
+    setTimeout(() => {
+      if (sent.serial === serial && ws === socket && ws.readyState === NativeWebSocket.OPEN && !self.deadUntil) ws.send(JSON.stringify(move));
+    }, CFG.dashResumeMs);
+  };
+
   const labStep = (opt) => {
     const now = Date.now();
     const depths = self.depths;
@@ -704,6 +884,14 @@
       .tabs button{flex:1;padding:4px 0;font:inherit;color:#cfe0f5;background:#22304a;border:0;cursor:pointer}
       .tabs button+button{border-left:1px solid #3a4d68} .tabs button:hover{background:#2c3f60}
       .tabs button[aria-pressed=true]{background:#2a9d5c;color:#fff;font-weight:600} .tabs button:focus-visible{outline:2px solid #8cf;outline-offset:-2px}
+      .hunt{margin:4px 0;padding:4px 0;border-top:1px solid #3a4d68;border-bottom:1px solid #3a4d68}
+      .hunt ol{margin:2px 0;padding:0;list-style:none} .hunt li{display:flex;align-items:center;gap:4px;padding:1px 0}
+      .hunt li b{width:18px;color:#ffd86b;font-variant-numeric:tabular-nums}
+      .hunt li button{width:24px;height:22px;padding:0;font:inherit;line-height:1;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:4px;cursor:pointer}
+      .hunt li button:hover{background:#2c3f60} .hunt li button:disabled{opacity:.35;cursor:default}
+      .hunt select{width:100%;margin-top:2px;padding:3px 4px;font:inherit;color:#eef;background:#0c111b;border:1px solid #3a4d68;border-radius:4px;cursor:pointer}
+      .hunt li button:focus-visible,.hunt select:focus-visible{outline:2px solid #8cf}
+      .hunt small{display:block;color:#9fb0c8;font-size:12px;line-height:1.4} .hunt small:empty{display:none}
       .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
       .status{margin-top:4px;color:#9fd8ff;min-height:20px}
       .last{color:#9fb0c8;font-size:12px;line-height:1.4} .last:empty{display:none}
@@ -718,6 +906,9 @@
       <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
       <label title="จำนวนครั้งที่ชุบสำเร็จในรอบนี้"><span class="grow">พระชุบ</span><b class="count" id="healCount"></b><input type="checkbox" id="healer"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
+      <label title="ในห้องแล็บ ตอนเดินและไม่มีเป้าหมายขึ้น จะ dash ไปทางที่กำลังเดินทุกครั้งที่คูลดาวน์หมด ส่งคำสั่งไปที่เกมโดยตรง">💨 Auto Dash<input type="checkbox" id="dash"></label>
+      <div class="hunt" title="ใช้ตอนตีในห้องแล็บขณะ Auto เปิด ไม่มีตัวในรายการอยู่ในจอก็ตีตามที่ Auto เลือก"><span>🎯 ลำดับตีมอน</span><ol id="huntList"></ol>
+        <select id="huntAdd" aria-label="เพิ่มมอนที่จะตีก่อน"></select><small id="huntText"></small></div>
       <div class="status" id="status"></div>
       <div class="last" id="last"></div>
       <button type="button" class="update" id="update">🔄 อัปเดต</button></div>`;
@@ -735,6 +926,21 @@
     }
     for (const name of ['checkAuto', ...SWITCHES]) get(name).onchange = (e) => { save({ [name]: e.target.checked }); e.target.blur(); render(); };
     for (const tab of root.querySelectorAll('#floors button')) tab.onclick = () => { save({ floor: Number(tab.dataset.floor) }); tab.blur(); render(); };
+    get('huntAdd').onchange = (e) => {
+      const list = settings().hunt;
+      if (e.target.value && !list.includes(e.target.value)) save({ hunt: [...list, e.target.value] });
+      hunt.settled = null; e.target.value = ''; e.target.blur(); render();
+    };
+    get('huntList').onclick = (e) => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const list = settings().hunt;
+      const at = list.indexOf(button.dataset.job);
+      if (at < 0) return;
+      const [job] = list.splice(at, 1);
+      if (button.dataset.move) list.splice(at + Number(button.dataset.move), 0, job);
+      save({ hunt: list }); hunt.settled = null; render();
+    };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
     let replaced = false;
@@ -788,6 +994,17 @@
     const { get, root } = panel;
     for (const role of ['leader', 'member']) { get(role).checked = opt.role === role; get(role).disabled = !self.id; }
     for (const name of ['checkAuto', ...SWITCHES]) { get(name).checked = opt[name]; get(name).disabled = !self.id; }
+    // วาดรายการใหม่เฉพาะตอนที่เปลี่ยน ไม่งั้นช่องเลือกที่เปิดค้างอยู่จะปิดเอง
+    const drawn = `${self.id}|${opt.hunt.join()}`;
+    if (get('huntList').dataset.drawn !== drawn) {
+      get('huntList').dataset.drawn = drawn;
+      const button = (job, text, title, move, off) => `<button type="button" data-job="${job}"${move ? ` data-move="${move}"` : ''} title="${title}" aria-label="${title} ${jobName(job)}"${off ? ' disabled' : ''}>${text}</button>`;
+      get('huntList').innerHTML = opt.hunt.map((job, i) => `<li><b>${i + 1}</b><span class="grow">${jobName(job)}</span>${button(job, '↑', 'เลื่อนขึ้น', -1, i === 0)}${button(job, '↓', 'เลื่อนลง', 1, i === opt.hunt.length - 1)}${button(job, '×', 'ลบ')}</li>`).join('');
+      const options = (jobs) => jobs.filter(([id]) => !opt.hunt.includes(id)).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+      get('huntAdd').innerHTML = `<option value="">+ เพิ่มมอนที่จะตีก่อน</option><optgroup label="อาชีพหลัก">${options(JOBS.slice(0, BASE_JOBS))}</optgroup><optgroup label="อาชีพขั้นสูง">${options(JOBS.slice(BASE_JOBS))}</optgroup>`;
+    }
+    get('huntAdd').disabled = !self.id;
+    if (get('huntText').textContent !== hunt.text) get('huntText').textContent = hunt.text;
     get('healCount').textContent = String(heal.count);
     get('wipeCount').textContent = String(wipes.count);
     // ลูกทีมไปตามชั้นที่หัวหน้าเลือก ไม่ต้องตั้ง
@@ -833,6 +1050,9 @@
     render(status);
   };
   setInterval(tick, CFG.tickMs);
+  setInterval(() => { if (panel) try { huntStep(); } catch (error) { console.error('[Lab Loop]', error); } }, CFG.huntTickMs);
+
+  setInterval(() => { if (panel) try { dashStep(); } catch (error) { console.error('[Lab Loop]', error); } }, CFG.dashTickMs);
 
   window.__labLoop = { state: () => ({ self: { id: self.id, area: self.area, depths: self.depths }, run, walk, position: position() }) };
 })();
