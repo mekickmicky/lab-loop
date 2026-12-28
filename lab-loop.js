@@ -61,6 +61,8 @@
   // ---- อ่านข้อมูลจาก WebSocket ----
   let self = {};
   let socket = null;
+  const opened = new WeakMap(); // ลำดับที่เกมเปิด socket
+  let openCount = 0;
   let heardAt = 0; // เวลาที่ได้ข้อความล่าสุดจากเกม ใช้ดูว่ายังต่อกับเซิร์ฟเวอร์อยู่
   const partyAt = new Map(); // ตำแหน่งของคนในปาร์ตี้
   // ทางที่คนในปาร์ตี้เดินผ่านมาแล้วในชั้นนี้ เดินได้แน่นอน ใช้หาทางอ้อมกำแพง (ช่องละ 64 พิกเซล)
@@ -155,6 +157,7 @@
   };
   const onMessage = (ws, data) => {
     if (ws === socket) heardAt = Date.now();
+    else if ((opened.get(ws) ?? 0) < (opened.get(socket) ?? 0)) return; // socket เก่า
     if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows|players|mobs|mobInfo|mg)"/.test(data)) return;
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
@@ -168,8 +171,9 @@
     }
     const hasSelf = msg.self && typeof msg.self === 'object' && !Array.isArray(msg.self);
     if (!hasSelf && !Array.isArray(msg.unset) && !msg.mobs && !msg.mobInfo && !msg.mg) return;
-    // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็มมาอีกครั้ง
-    if (ws !== socket) { if (!hasSelf) return; socket = ws; self = {}; steps.length = 0; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
+    // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็ม (มี id) มาอีกครั้ง ข้อความที่ค้างมาจาก socket เก่าต้องทิ้งเหมือนที่เกมทำ
+    // ไม่อย่างนั้นข้อมูลตัวละครจะหายทั้งชุด แล้วบอทหยุดนิ่งจนกว่าจะรีเฟรช
+    if (ws !== socket) { if (!hasSelf || msg.self.id === undefined) return; socket = ws; self = {}; steps.length = 0; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
     if (hasSelf) Object.assign(self, msg.self);
     if (hasSelf && (msg.self.x !== undefined || msg.self.y !== undefined) && Number.isFinite(self.x) && Number.isFinite(self.y)) {
       steps.push({ t: Date.now(), x: self.x, y: self.y });
@@ -183,6 +187,7 @@
   window.WebSocket = new Proxy(NativeWebSocket, {
     construct(target, args, newTarget) {
       const ws = Reflect.construct(target, args, newTarget);
+      opened.set(ws, openCount += 1);
       try { ws.addEventListener('message', (event) => onMessage(ws, event.data)); } catch {}
       const send = ws.send;
       ws.send = function (data) { try { onSend(ws, data); } catch {} return send.call(ws, data); };
@@ -443,7 +448,8 @@
   let atNpc = false;
   const townStep = (opt) => {
     run = newRun();
-    if (self.deadUntil) {
+    // เชื่อหน้าต่างเกิดของเกมด้วย ถ้าไม่มีแล้วแปลว่าฟื้นแล้ว
+    if (self.deadUntil && shown(document.getElementById('death-window'))) {
       // ออกจากห้องตอนล้มแล้วยังไม่ฟื้น กดกลับเมืองให้ รอบใหม่จะได้เริ่มได้
       const home = document.getElementById('revive-button');
       if (opt.wipeLeave && leftLabAt && Date.now() - leftLabAt < 60000 && home && !home.hidden && !home.disabled && due('home', 3000)) home.click();
@@ -483,7 +489,12 @@
     // เกมบอกว่ายังอยู่ไกลเวกา ปุ่มจะเป็น "เดินไปหา" ไม่ใช่ปุ่มเข้า กดแล้วเกมพาเดินไปและเปิดหน้าต่างให้เอง
     if (enter.textContent.includes('🧭')) { if (ready(enter) && due('enter', CFG.enterRetryMs)) enter.click(); return 'ให้เกมพาเดินไปหาดร.เวกา'; }
     // มีกี่คนก็เข้าได้ เกมปิดปุ่มไว้เองจนกว่าทุกคนในตี้จะมาครบ
-    if (!ready(enter)) return 'รอเพื่อนในตี้มาครบ';
+    // เข้าไม่ได้เพราะอะไร ใช้ข้อความของเกมเอง เช่น บัตรหมด หรือเพื่อนยังมาไม่ครบ
+    if (!ready(enter)) {
+      const note = document.getElementById('dungeon-note');
+      const why = shown(note) ? note.textContent.trim() : '';
+      return why ? `ยังเข้าไม่ได้: ${why}` : 'รอเพื่อนในตี้มาครบ';
+    }
     if (due('enter', CFG.enterRetryMs)) enter.click();
     return `กดพาปาร์ตี้เข้าชั้น ${opt.floor} แล้ว`;
   };
