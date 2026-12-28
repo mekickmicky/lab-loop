@@ -1,0 +1,30 @@
+{
+  "name": "lab-loop",
+  "productName": "Lab Loop",
+  "version": "1.0.23",
+  "description": "Lab Loop for Lumivara Online",
+  "author": "mekickmicky",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-files": "node prepare.mjs",
+    "start": "npm run prepare-files && electron .",
+    "build:win": "npm run prepare-files && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.mekickmicky.labloop",
+    "productName": "Lab Loop",
+    "files": ["main.cjs", "preload.cjs", "lab-loop.js", "package.json"],
+    "electronLanguages": ["en-US", "th"],
+    "publish": [{ "provider": "github", "owner": "mekickmicky", "repo": "lab-loop" }],
+    "win": { "artifactName": "Lab-Loop-Setup-${version}.${ext}" },
+    "nsis": { "include": "build/installer.nsh", "allowElevation": false, "oneClick": true, "perMachine": false, "runAfterFinish": true, "deleteAppDataOnUninstall": false }
+  }
+}

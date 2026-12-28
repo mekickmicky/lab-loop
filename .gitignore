@@ -1,2 +1,6 @@
 .DS_Store
 update-check.txt
+node_modules/
+app/dist/
+app/lab-loop.js
+app/dist-old/

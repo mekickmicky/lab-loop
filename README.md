@@ -1,15 +1,25 @@
 # Lab Loop
 
-Extension แยกสำหรับวนลงดัน Clone Laboratory ไม่ต้อง build
+วนลงดัน Clone Laboratory มี 2 แบบ ใช้แผงเดียวกัน: โปรแกรม Windows (.exe) และ extension ของ Chrome
 
-## ติดตั้ง
+## โปรแกรม Windows (.exe)
+1. โหลด `Lab-Loop-Setup-….exe` จาก [หน้า Release](https://github.com/mekickmicky/lab-loop/releases/latest) แล้วเปิดเพื่อติดตั้ง
+2. โปรแกรมเปิดเกมในหน้าต่างของตัวเอง ล็อกอินใหม่หนึ่งครั้ง แผง Lab Loop ขึ้นเอง ไม่ต้องใช้ Chrome
+3. เล่นหลายตัว: เมนู **บัญชี** เปิดได้ 6 หน้าต่าง ล็อกอินแยกกัน
+
+อัปเดต: โปรแกรมเช็คเองทุกครั้งที่เปิด หรือกด **🔄 อัปเดต** ในแผง แล้วกดอัปเดตเลย ค่าที่ตั้งและการล็อกอินไม่หาย
+ไฟล์ไม่ได้เซ็นใบรับรอง Windows จึงอาจขึ้นคำเตือนตอนติดตั้ง
+
+ออกเวอร์ชันใหม่: แก้เลขใน `app/package.json` ให้ตรงกับ `manifest.json` push ขึ้น branch `app` ให้ GitHub build และทดสอบบน Windows แล้วแนบ `.exe`, `.exe.blockmap` และ `latest.yml` ใน Release
+
+## ติดตั้ง extension
 1. เปิด `chrome://extensions` แล้วเปิด Developer mode
 2. กด Load unpacked แล้วเลือกโฟลเดอร์ `lab-loop`
 3. รีเฟรชหน้าเกมทุกหน้า (ต้องโหลดก่อนเกมเชื่อมต่อ จึงจะอ่านข้อมูลได้)
 
 แก้ไฟล์แล้ว ให้กดปุ่มโหลดซ้ำใน `chrome://extensions` และรีเฟรชหน้าเกม
 
-## อัปเดต
+## อัปเดต extension
 กดปุ่ม **🔄 อัปเดต** ล่างสุดของแผง (หรือไอคอน Lab Loop บนแถบ Chrome) แล้วกดอัปเดต ใช้ได้ทั้ง Windows และ Mac
 - ครั้งแรก Chrome ให้เลือกโฟลเดอร์ เลือกโฟลเดอร์เดียวกับที่ใช้ตอนกด Load unpacked แล้วกด Allow
 - ครั้งถัดไป เลือก **Allow on every visit** จะไม่ถามอีก

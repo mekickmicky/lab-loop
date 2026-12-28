@@ -1,0 +1,35 @@
+# build ตัวติดตั้ง Windows แล้วลองติดตั้ง เปิด และอัปเดตจริงบน Windows ก่อนนำไฟล์ไปปล่อย
+name: build-app
+on:
+  workflow_dispatch:
+  push:
+    branches: [app]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: app, shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run build:win
+      - name: Build an older version for the update test
+        run: npx electron-builder --win nsis --x64 --publish never "-c.extraMetadata.version=1.0.1" "-c.directories.output=dist-old"
+      - name: Install, open and update
+        run: ./test/windows.ps1
+      - name: Defender scan
+        if: always()
+        continue-on-error: true
+        run: ./test/defender.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-loop-app
+          if-no-files-found: error
+          path: |
+            app/dist/Lab-Loop-Setup-*.exe
+            app/dist/Lab-Loop-Setup-*.exe.blockmap
+            app/dist/latest.yml
