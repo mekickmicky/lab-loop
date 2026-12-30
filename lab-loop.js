@@ -31,7 +31,7 @@
     tankNear: 200, // มอนที่เป็นเป้าอยู่ใกล้กว่านี้ (พิกเซล) และเลือดลดแล้ว จึงนับว่าเดินมาถึง
     tankDelayMs: 300, // เดินมาถึงแล้วหน่วงก่อนเริ่มเดินซ้ายขวา
     tankWalkMs: 1500, // เดินข้างละเท่านี้ ไม่หยุด
-    tankSquareGoMs: 1200, // เดินสี่เหลี่ยม: ขาไป (ซ้าย ขึ้น) เดินด้านละเท่านี้
+    tankSquareGoMs: [800, 1000, 1200], // เดินสี่เหลี่ยม: ขาไป (ซ้าย ขึ้น) เดินด้านละเท่านี้ เลือกในแผง ค่าเริ่มต้นคือตัวสุดท้าย
     tankSquareMs: 2500, // เดินสี่เหลี่ยม: ขากลับ (ขวา ลง) เดินจนถึงแนวจุดเริ่ม ไม่นานเกินเท่านี้
     tankSquareRoom: 480, // เดินสี่เหลี่ยมไม่ให้ห่างกลางห้องเกินเท่านี้ (พิกเซล) จะได้ไม่ออกทางประตู
     tankSquareSpan: 350, // เผื่อที่ให้ด้านหนึ่งของสี่เหลี่ยมเท่านี้ เริ่มใกล้กำแพงจะขยับวงเข้าหากลางห้อง
@@ -502,6 +502,7 @@
     // ชั้นที่หัวหน้าพาเข้า ค่าเดิมก่อนเกมแยกดัน: เปิด "ลงแค่ชั้น 1" คือชั้น 1 ปิดไว้คือลงถึงชั้น 2
     opt.floor = saved.floor ?? (saved.role && saved.floorOne === false ? 2 : 1);
     opt.hunt = Array.isArray(saved.hunt) ? saved.hunt.filter((job) => JOBS.some(([id]) => id === job)) : [];
+    opt.squareMs = CFG.tankSquareGoMs.includes(saved.squareMs) ? saved.squareMs : CFG.tankSquareGoMs.at(-1);
     opt.swapFew = Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(saved.swapFew)) || CFG.tankFewer));
     opt.swapJob = typeof saved.swapJob === 'string' && saved.swapJob !== 'templar' ? saved.swapJob : ''; // '' = ไม่สลับอาชีพ
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
@@ -1085,7 +1086,7 @@
     if (!opt.square) { tank.home = null; if (tank.side !== 'right') tank.side = 'left'; }
     else if (!tank.home) { tank.side = 'left'; tank.home = squareHome(position()); }
     const back = opt.square && (tank.side === 'right' || tank.side === 'down');
-    tank.phase = 'walk'; tank.legAt = now; tank.until = now + (back ? CFG.tankSquareMs : opt.square ? CFG.tankSquareGoMs : CFG.tankWalkMs); tank.dashed = false; tank.at = null; tank.movedAt = now;
+    tank.phase = 'walk'; tank.legAt = now; tank.until = now + (back ? CFG.tankSquareMs : opt.square ? opt.squareMs : CFG.tankWalkMs); tank.dashed = false; tank.at = null; tank.movedAt = now;
     holdKey(tank.side);
   };
   // ปิดหรือรีเฟรชหน้ากลางคัน อย่าทิ้งปุ่มเดินค้างไว้
@@ -1278,7 +1279,8 @@
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       <label title="ในห้องแล็บ ตอนเดินและไม่มีเป้าหมายขึ้น จะ dash ไปทางที่กำลังเดินทุกครั้งที่คูลดาวน์หมด ส่งคำสั่งไปที่เกมโดยตรง">💨 Auto Dash<input type="checkbox" id="dash"></label>
       <label title="ใช้ในห้องแล็บตอนเล่นอาชีพ Templar ถึงมอนแล้วเดินซ้าย 1.5 วินาที ขวา 1.5 วินาที ไม่หยุด พร้อม dash ใช้ Grand Light ทันทีที่คูลดาวน์หมด และ Shield Sacrificial Strike ทุก 5 วินาที สลับไปจนเหลือ 6 ตัวหรือน้อยกว่า (มี Cleric หรือ Nekobaku อยู่: 10 ตัว และตีสองตัวนี้ก่อน) แล้วเลิกเดินให้ Auto ตี ระหว่างกดเดินเกมไม่ให้ Auto ตีหรือใช้สกิลอื่น">🛡️ Templar เดินซ้ายขวา<input type="checkbox" id="tank"></label>
-      <label id="squareRow" title="เปิด: เดินเป็นสี่เหลี่ยม ซ้าย ขึ้น ขวา ลง ด้านละราว 1.2 วินาที กลับมาที่มุมเริ่มทุกรอบ ปิด: เดินซ้ายขวาแบบเดิม อย่างอื่นเหมือนกันหมด">◻️ เดินเป็นสี่เหลี่ยม<input type="checkbox" id="square"></label>
+      <label id="squareRow" title="เปิด: เดินเป็นสี่เหลี่ยม ซ้าย ขึ้น ขวา ลง ด้านละตามวินาทีที่เลือก กลับมาที่มุมเริ่มทุกรอบ ปิด: เดินซ้ายขวาแบบเดิม อย่างอื่นเหมือนกันหมด">◻️ เดินเป็นสี่เหลี่ยม<input type="checkbox" id="square"></label>
+      <div class="tabs" id="sides" role="group" aria-label="เดินสี่เหลี่ยมด้านละกี่วินาที" title="เดินด้านละกี่วินาที ด้านขวาและลงเดินจนกลับถึงมุมเริ่ม จึงอาจนานกว่านี้เล็กน้อย">${CFG.tankSquareGoMs.map((ms) => `<button type="button" data-ms="${ms}">${ms / 1000} วิ</button>`).join('')}</div>
       <label id="stallRow" title="เปิด: เดินไป 21 วินาที (Grand Light 3 รอบ) แล้วมอนไม่ลดเลย หยุดยืนราว 8 วินาทีให้ใช้ Grand Light อีก 2 รอบ แล้วเดินต่อ ใช้ได้ทั้งเดินซ้ายขวาและสี่เหลี่ยม ปิด: เดินต่อไม่หยุด">⏸️ มอนไม่ลด 21 วิ หยุดยืน<input type="checkbox" id="stallStand"></label>
       <div class="hunt" id="tankBox" title="มอนในจอเหลือเท่านี้หรือน้อยกว่า (1-6 ตัว) เปลี่ยนเป็นอาชีพที่เลือก เริ่มนับหลังเดินซ้ายขวาไปแล้ว 10 วินาที มอนหมดแล้วกลับเป็น Templar และเดินขึ้นเล็กน้อย"><div class="swap">เหลือ <input type="number" id="swapFew" min="1" max="6" aria-label="มอนเหลือกี่ตัวจึงเปลี่ยนอาชีพ"> ตัว เป็น
         <select id="swapJob" aria-label="อาชีพที่จะเปลี่ยนไปเมื่อมอนเหลือน้อย"></select></div><small id="tankText"></small></div>
@@ -1320,6 +1322,7 @@
       if (button.dataset.move) list.splice(at + Number(button.dataset.move), 0, job);
       save({ hunt: list }); hunt.settled = null; render();
     };
+    for (const tab of root.querySelectorAll('#sides button')) tab.onclick = () => { save({ squareMs: Number(tab.dataset.ms) }); tab.blur(); render(); };
     get('swapFew').onchange = (e) => { save({ swapFew: Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(e.target.value)) || CFG.tankFewer)) }); tank.stay = false; tank.swapAt = 0; e.target.blur(); render(); };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     get('followDist').onchange = (e) => { save({ followDist: Math.max(3, Math.min(60, Math.round(Number(e.target.value)) || CFG.followDist)) }); e.target.blur(); render(); };
@@ -1391,6 +1394,8 @@
       get('swapJob').dataset.drawn = jobsDrawn;
       get('swapJob').replaceChildren(new Option('ไม่เปลี่ยนอาชีพ', ''), ...jobs.map(([id, label]) => new Option(label, id)));
     }
+    get('sides').style.display = opt.tank && opt.square ? '' : 'none';
+    for (const tab of root.querySelectorAll('#sides button')) { tab.setAttribute('aria-pressed', String(Number(tab.dataset.ms) === opt.squareMs)); tab.disabled = !self.id; }
     if (root.activeElement !== get('swapFew')) get('swapFew').value = opt.swapFew;
     if (root.activeElement !== get('swapJob')) get('swapJob').value = opt.swapJob;
     get('tankBox').style.display = get('squareRow').style.display = get('stallRow').style.display = opt.tank ? '' : 'none';
