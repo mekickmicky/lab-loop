@@ -1,7 +1,7 @@
 {
   "version": "1.0.40",
   "files": {
-    "README.md": "02cc6cb584ffd1cd60d76ae90ab372cdaa846002ab4bc1788124eefbdd39d62e",
+    "README.md": "f192a4f3d79337560ed676eea89a3823d97dc89d9616dca57f59405f88fc5b24",
     "background.js": "17143ac0153b32bfa754d23ad88b68a96200c2cdff824751bce9c969cb5ad51d",
     "bridge.js": "cb2899e2f24b8daf78c8bab0c72f4f2f8618fc51e7e0606f0b73319283716321",
     "lab-loop.js": "baf0297198b4caa4db697047afe83c1cbc41992658622e2cff1f772bbc2fbea2",

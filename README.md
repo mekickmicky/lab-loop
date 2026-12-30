@@ -2,6 +2,12 @@
 
 Extension แยกสำหรับวนลงดัน Clone Laboratory ไม่ต้อง build
 
+## ⬇️ [ดาวน์โหลด ZIP เวอร์ชันล่าสุด](https://github.com/mekickmicky/lab-loop/archive/refs/heads/main.zip)
+กด 🔄 อัปเดตใน extension ไม่ได้ ให้โหลดจากลิงก์นี้แล้ววางทับ (ลิงก์นี้ได้ตัวล่าสุดเสมอ)
+1. แตกไฟล์ ZIP จะได้โฟลเดอร์ `lab-loop-main`
+2. คัดลอกทุกไฟล์ข้างใน ไปวางทับในโฟลเดอร์ Lab Loop เดิม (โฟลเดอร์ที่เคยเลือกตอนกด Load unpacked)
+3. เปิด `chrome://extensions` กดปุ่มโหลดซ้ำที่ Lab Loop แล้วรีเฟรชหน้าเกมทุกหน้า ค่าที่ตั้งไว้ในแผงยังอยู่
+
 ## ติดตั้ง
 1. เปิด `chrome://extensions` แล้วเปิด Developer mode
 2. กด Load unpacked แล้วเลือกโฟลเดอร์ `lab-loop`
@@ -14,7 +20,7 @@ Extension แยกสำหรับวนลงดัน Clone Laboratory ไ�
 - ครั้งแรก Chrome ให้เลือกโฟลเดอร์ เลือกโฟลเดอร์เดียวกับที่ใช้ตอนกด Load unpacked แล้วกด Allow
 - ครั้งถัดไป เลือก **Allow on every visit** จะไม่ถามอีก
 - เสร็จแล้วรีเฟรชหน้าเกมทุกหน้า และต้องเปิด Developer mode ไว้ตลอด
-- หน้าอัปเดตไม่มีปุ่มหรือโหลดไม่ได้: [ดาวน์โหลด ZIP](https://github.com/mekickmicky/lab-loop/archive/refs/heads/main.zip) แตกไฟล์แล้ววางทับในโฟลเดอร์เดิม จากนั้นกดโหลดซ้ำใน `chrome://extensions` และรีเฟรชหน้าเกม
+- หน้าอัปเดตไม่มีปุ่มหรือโหลดไม่ได้: ใช้ลิงก์ดาวน์โหลด ZIP บนสุดของหน้านี้
 
 ออกเวอร์ชันใหม่: แก้เลขใน `manifest.json` รัน `node tools/make-latest.mjs` แล้ว push ที่อยู่ที่ใช้โหลดตั้งในบรรทัดบนสุดของ `update.js`
 
