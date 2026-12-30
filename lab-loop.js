@@ -1,6 +1,6 @@
 // Lab Loop: วนลงดัน Clone Laboratory
 // อ่านสถานะจากข้อความที่เกมได้รับอยู่แล้ว (อ่านอย่างเดียว) แล้วสั่งงานผ่านปุ่ม คีย์บอร์ด และมินิแมพของเกม
-// ยกเว้น Auto Dash ที่ส่งคำสั่ง dash (และคำสั่งเดินเดิมซ้ำหลัง dash) ผ่าน WebSocket ของเกมโดยตรง
+// ยกเว้น Auto Dash ที่ส่งคำสั่ง dash (และคำสั่งเดินเดิมซ้ำหลัง dash) และการเปลี่ยนอาชีพกับสกิล Grand Light และ Strike ของ Templar ผ่าน WebSocket ของเกมโดยตรง
 (() => {
   'use strict';
   if (window.__labLoop) return;
@@ -27,11 +27,49 @@
     dashClearMs: 500, // ไม่มีเป้าขึ้นต่อเนื่องนานเท่านี้ก่อน dash จะได้ไม่พุ่งออกระหว่างเปลี่ยนตัว
     dashRoom: 160, // dash ไป 120 พิกเซล จุดหมายใกล้กว่านี้ไม่ dash จะได้ไม่เลยจุด
     dashResumeMs: 250, // dash แล้วสั่งเดินไปจุดเดิมต่อ
+    tankTickMs: 50, // Templar: เช็คถี่เท่านี้
+    tankNear: 200, // มอนที่เป็นเป้าอยู่ใกล้กว่านี้ (พิกเซล) และเลือดลดแล้ว จึงนับว่าเดินมาถึง
+    tankDelayMs: 300, // เดินมาถึงแล้วหน่วงก่อนเริ่มเดินซ้ายขวา
+    tankWalkMs: 1500, // เดินข้างละเท่านี้ ไม่หยุด
+    tankSquareGoMs: 1200, // เดินสี่เหลี่ยม: ขาไป (ซ้าย ขึ้น) เดินด้านละเท่านี้
+    tankSquareMs: 2500, // เดินสี่เหลี่ยม: ขากลับ (ขวา ลง) เดินจนถึงแนวจุดเริ่ม ไม่นานเกินเท่านี้
+    tankSquareRoom: 480, // เดินสี่เหลี่ยมไม่ให้ห่างกลางห้องเกินเท่านี้ (พิกเซล) จะได้ไม่ออกทางประตู
+    tankSquareSpan: 350, // เผื่อที่ให้ด้านหนึ่งของสี่เหลี่ยมเท่านี้ เริ่มใกล้กำแพงจะขยับวงเข้าหากลางห้อง
+    tankDashPx: 130, // dash ไป 120 พิกเซล เหลือทางน้อยกว่านี้ไม่ dash จะได้ไม่เลยมุม
+    tankDashAt: 150, // เริ่มเดินแล้วนานเท่านี้จึง dash
+    grandRetryMs: 300, // ส่ง Grand Light แล้วยังไม่ออก ส่งซ้ำห่างกันเท่านี้
+    grandReach: 150, // รัศมีของ Grand Light ไม่มีมอนในวงไม่ใช้
+    grandMinHp: 0.45, // Grand Light ใช้ HP 35% เลือดต่ำกว่านี้ไม่ใช้
+    strikeEveryMs: 5000, // ใช้ Strike ห่างกันเท่านี้ (คูลดาวน์จริง 2 วินาที)
+    strikeReach: 170, // รัศมีของ Shield Sacrificial Strike
+    strikeMinHp: 0.5, // Strike ใช้ HP 3% เลือดต่ำกว่านี้ไม่ใช้ เก็บไว้ให้ Grand Light
+    strikeMinSp: 50, // Strike ใช้ SP 10 เหลือให้ Grand Light 40
+    strikeHoldMs: 500, // Grand Light จะพร้อมในเท่านี้ ให้ Strike รอก่อน
+    strikeYieldMs: 1500, // Grand Light พร้อมแล้วยังไม่ออกนานเท่านี้ Strike ไม่ต้องรอแล้ว
+    tankDashEveryMs: 2050, // คูลดาวน์ dash ของเกมคือ 2 วินาที ยังไม่หมดให้รอแล้ว dash ในข้างนั้นเมื่อพร้อม
+    tankStuckMs: 800, // กดเดินแล้วพิกัดไม่ขยับนานเท่านี้ (ติดกำแพง) เปลี่ยนข้างเลย
+    tankCountAfterMs: 10000, // เริ่มเดินซ้ายขวานานเท่านี้ก่อน จึงเริ่มนับมอนเพื่อสลับอาชีพ
+    tankFewer: 3, // เหลือเท่านี้หรือน้อยกว่าจึงสลับอาชีพ: ค่าเริ่มต้นของช่องในแผง
+    tankFewerMax: 6, // ตั้งได้มากสุดเท่านี้
+    tankStand: 6, // เหลือเท่านี้หรือน้อยกว่าเลิกเดินซ้ายขวาและ dash ให้ Auto ตี
+    tankHealStand: 10, // ยังมีตัวฮีล (Cleric, Nekobaku) เหลือเท่านี้หรือน้อยกว่าก็เลิกเดิน แล้วตีตัวฮีลก่อน
+    tankStallMs: 21000, // เดินนานเท่านี้ (Grand Light 3 รอบ) แล้วมอนไม่ลดเลย หยุดยืนตี เริ่มตอน Grand Light พร้อม
+    tankStallWaitMs: 28000, // Grand Light ยังไม่พร้อม รอได้ถึงเท่านี้แล้วหยุดเลย
+    tankStallStandMs: 8000, // หยุดนานเท่านี้ให้ Grand Light ออก 2 รอบ แล้วเดินต่อ
+    tankStallMaxMs: 10000, // รอบที่ 2 ยังไม่ออก รอต่อได้ถึงเท่านี้
+    tankManyMs: 1000, // หยุดเดินแล้วมอนกลับมามากกว่านั้นนานเท่านี้ จึงเดินต่อ
+    tankFewMs: 300, // จำนวนต้องต่ำต่อเนื่องนานเท่านี้
+    tankClearMs: 600, // ไม่มีมอนในจอต่อเนื่องนานเท่านี้ จึงนับว่าหมด
+    tankNoTargetMs: 1500, // อยู่อาชีพที่เลือกแล้วไม่มีเป้าหมายขึ้นนานเท่านี้ ก็นับว่าหมด
+    tankUpMs: 300, // กลับเป็น Templar แล้วเดิน W นานเท่านี้
+    swapRetryMs: 1500, // ส่งคำสั่งเปลี่ยนอาชีพแล้วยังไม่เปลี่ยน ส่งซ้ำห่างกันเท่านี้
+    swapCooldownMs: 3100, // คูลดาวน์เปลี่ยนอาชีพของเกมคือ 3 วินาที เผื่อเวลาเน็ตแกว่ง
+    swapGiveUpMs: 8000, // เปลี่ยนไปอาชีพที่เลือกไม่สำเร็จนานเท่านี้ เดินซ้ายขวาต่อจนหมดห้อง
     leavingMs: 10000, // กดออกแล้วถือว่ากำลังออกนานเท่านี้ ช่วงนี้ไม่เปิด Auto
     backToTownMs: 5000, // ออกจากห้องกลับมา Neon แล้วรอก่อนกด Space เริ่มรอบใหม่
     enterRetryMs: 5000, // หัวหน้ากดปุ่มพาเข้าซ้ำห่างกันเท่าไร
-    selfReviveRetryMs: 3000, // พระ: กดเกิดจุดเดิมแล้วยังไม่ฟื้น กดซ้ำห่างกันเท่าไร
-    reviveDelayMs: 2500, // รอก่อนชุบเพื่อน ให้เวลาพระลุกเอง จะได้ไม่เสียสิทธิ์
+    selfReviveRetryMs: 3000, // กดเกิดจุดเดิมแล้วยังไม่ฟื้น กดซ้ำห่างกันเท่าไร
+    reviveDelayMs: 2500, // รอก่อนชุบเพื่อน ให้เวลาตัวที่เกิดจุดเดิมเองลุกก่อน จะได้ไม่เสียสิทธิ์
     reviveTurnMs: 3000, // คนถัดไปรอกี่ ms ก่อนชุบ กันทุกคนใช้สิทธิ์กับคนเดียวกัน
     reviveTryMs: 8000, // ให้เวลาเดินไปชุบ
     afterBossMs: 3000, // บอสตายแล้วรอก่อนเดินไปกล่อง
@@ -96,22 +134,27 @@
     ['nekobaku', 'Nekobaku'], ['templar', 'Templar'], ['kensei', 'Kensei'], ['ironfist', 'Iron Fist'], ['harvestknight', 'HarvestKnight'],
     ['mamushi', 'Mamushi'], ['sinister', 'Sinister'], ['necromancer', 'Necromancer'], ['king', 'The King'],
   ];
+  const HEALERS = ['acolyte', 'nekobaku']; // ฮีลมอนตัวอื่นได้
   const BASE_JOBS = 6; // ที่เหลือคืออาชีพขั้นสูง
   const jobName = (job) => JOBS.find(([id]) => id === job)?.[1] || job;
   const mobJobs = new Map(); // เลขมอน -> อาชีพของโคลน
+  const mobLeads = new Set(); // เลขมอนที่เป็น Leader เกมดูจากชื่อที่ขึ้นต้นว่า Leader เหมือนกัน
   const mobsAt = new Map(); // เลขมอน -> { x, y, hp, alive }
   let mobArea = '';
+  let killAt = 0; // เวลาที่มอนในแล็บตายล่าสุด
   const readMobs = (msg) => {
     if (msg.v !== undefined) mobsAt.clear();
-    if (self.area !== mobArea) { mobArea = self.area; mobJobs.clear(); mobsAt.clear(); }
+    if (self.area !== mobArea) { mobArea = self.area; mobJobs.clear(); mobLeads.clear(); mobsAt.clear(); }
     for (const mob of Array.isArray(msg.mobInfo) ? msg.mobInfo : []) {
       const job = /^clone-([a-z]+)/.exec(mob?.key || '')?.[1];
       if (job) mobJobs.set(mob.id, job); else mobJobs.delete(mob?.id);
+      if (/^Leader /.test(mob?.name || '')) mobLeads.add(mob.id); else mobLeads.delete(mob?.id);
     }
     for (const id of Array.isArray(msg.mg) ? msg.mg : []) mobsAt.delete(id);
     for (const row of Array.isArray(msg.mobs) ? msg.mobs : []) {
       if (!Array.isArray(row)) continue;
       const [id, x, y, hp, alive, , to] = row;
+      if (!alive && mobJobs.has(id) && mobsAt.get(id)?.alive) killAt = Date.now();
       // กำลังเดินอยู่ เกมบอกจุดปลายทางมาครั้งเดียว
       mobsAt.set(id, { x: Array.isArray(to) ? to[0] : x, y: Array.isArray(to) ? to[1] : y, hp, alive: !!alive });
     }
@@ -155,6 +198,29 @@
     const part = far ? Math.min(1, (speed || 0) * (Date.now() - seen.t) / 1000 / far) : 1;
     return { x: seen.x + (x - seen.x) * part, y: seen.y + (y - seen.y) * part };
   };
+  // คูลดาวน์ของ Grand Light เกมส่งเวลาที่จะพร้อมมา (ตามนาฬิกาของเซิร์ฟเวอร์) ทุกครั้งที่สกิลออก รวมส่วนที่ลดคูลดาวน์แล้ว
+  const GRAND = 'lightdevastation';
+  const STRIKE = 'sacrificestrike';
+  const grand = { readyAt: 0, clock: 0, casts: 0 };
+  let strikeAt = 0; // เวลาที่ Strike จะพร้อม
+  let struckAt = 0; // เวลาที่ Strike ออกล่าสุด
+  const readGrand = (msg) => {
+    if (Number.isFinite(msg.time)) grand.clock = msg.time - Date.now();
+    const rows = msg.cdRows;
+    if (!rows) return;
+    if (rows.reset || rows.del?.includes(GRAND)) grand.readyAt = 0;
+    if (rows.reset || rows.del?.includes(STRIKE)) strikeAt = 0;
+    if (Number.isFinite(rows.set?.[STRIKE])) {
+      if (!rows.reset && rows.set[STRIKE] > strikeAt) struckAt = Date.now();
+      strikeAt = rows.set[STRIKE];
+    }
+    const at = rows.set?.[GRAND];
+    if (!Number.isFinite(at)) return;
+    if (!rows.reset && at > grand.readyAt) grand.casts += 1;
+    grand.readyAt = at;
+  };
+  const grandWait = () => Math.max(0, grand.readyAt - Date.now() - grand.clock);
+  let jobAt = 0; // เวลาที่เกมบอกว่าอาชีพเปลี่ยนล่าสุด
   const onMessage = (ws, data) => {
     if (ws === socket) heardAt = Date.now();
     else if ((opened.get(ws) ?? 0) < (opened.get(socket) ?? 0)) return; // socket เก่า
@@ -170,10 +236,12 @@
       if (at) track(m.id, at.x, at.y);
     }
     const hasSelf = msg.self && typeof msg.self === 'object' && !Array.isArray(msg.self);
-    if (!hasSelf && !Array.isArray(msg.unset) && !msg.mobs && !msg.mobInfo && !msg.mg) return;
+    if (!hasSelf && !Array.isArray(msg.unset) && !msg.cdRows && !msg.mobs && !msg.mobInfo && !msg.mg) return;
     // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็ม (มี id) มาอีกครั้ง ข้อความที่ค้างมาจาก socket เก่าต้องทิ้งเหมือนที่เกมทำ
     // ไม่อย่างนั้นข้อมูลตัวละครจะหายทั้งชุด แล้วบอทหยุดนิ่งจนกว่าจะรีเฟรช
     if (ws !== socket) { if (!hasSelf || msg.self.id === undefined) return; socket = ws; self = {}; steps.length = 0; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
+    readGrand(msg);
+    if (hasSelf && self.classId && msg.self.classId && msg.self.classId !== self.classId) jobAt = Date.now();
     if (hasSelf) Object.assign(self, msg.self);
     if (hasSelf && (msg.self.x !== undefined || msg.self.y !== undefined) && Number.isFinite(self.x) && Number.isFinite(self.y)) {
       steps.push({ t: Date.now(), x: self.x, y: self.y });
@@ -213,13 +281,17 @@
     last[name] = now;
     return true;
   };
+  const keyCode = (action, fallback) => {
+    try { return JSON.parse(localStorage.getItem('pixelrpg.keybinds.v1'))?.key?.[action] || fallback; } catch { return fallback; }
+  };
+  const fireKey = (type, code) => {
+    const key = code === 'Space' ? ' ' : /^Control/.test(code) ? 'Control' : /^Shift/.test(code) ? 'Shift' : code.replace(/^Key/, '').toLowerCase();
+    document.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
+  };
   const press = (action, fallback, holdMs = 60) => {
-    let code = fallback;
-    try { code = JSON.parse(localStorage.getItem('pixelrpg.keybinds.v1'))?.key?.[action] || fallback; } catch {}
-    const key = code === 'Space' ? ' ' : /^Control/.test(code) ? 'Control' : code.replace(/^Key/, '').toLowerCase();
-    const fire = (type) => document.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true }));
-    fire('keydown');
-    setTimeout(() => fire('keyup'), holdMs);
+    const code = keyCode(action, fallback);
+    fireKey('keydown', code);
+    setTimeout(() => fireKey('keyup', code), holdMs);
   };
   const area = () => {
     const name = ($('.minimap-name')?.textContent || '').toLowerCase();
@@ -420,7 +492,7 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'wipeLeave', 'dash', 'follow'];
+  const SWITCHES = ['priest', 'wipeLeave', 'dash', 'follow', 'tank', 'square', 'stallStand', 'lateLead'];
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
@@ -430,9 +502,11 @@
     // ชั้นที่หัวหน้าพาเข้า ค่าเดิมก่อนเกมแยกดัน: เปิด "ลงแค่ชั้น 1" คือชั้น 1 ปิดไว้คือลงถึงชั้น 2
     opt.floor = saved.floor ?? (saved.role && saved.floorOne === false ? 2 : 1);
     opt.hunt = Array.isArray(saved.hunt) ? saved.hunt.filter((job) => JOBS.some(([id]) => id === job)) : [];
+    opt.swapFew = Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(saved.swapFew)) || CFG.tankFewer));
+    opt.swapJob = typeof saved.swapJob === 'string' && saved.swapJob !== 'templar' ? saved.swapJob : ''; // '' = ไม่สลับอาชีพ
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
     // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
-    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => !['dash', 'follow'].includes(name) && opt[name]));
+    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => !['dash', 'follow', 'tank', 'square', 'stallStand', 'lateLead'].includes(name) && opt[name]));
     return opt;
   };
   const save = (patch) => {
@@ -440,6 +514,23 @@
     const all = readAll();
     all[self.id] = { ...settings(), checkAuto: all[self.id]?.checkAuto, ...patch };
     try { localStorage.setItem(STORE, JSON.stringify(all)); } catch {}
+  };
+
+  // ---- รอบที่เหลือของสัปดาห์ แยกตามชั้น ----
+  // เป็นของตัวละครนี้คนเดียว เกมนับใหม่วันจันทร์ เที่ยงคืนเวลาไทย ครบแล้วเกมยังให้เข้าและใช้ตั๋ว แต่เปิดหีบบอสไม่ได้
+  // อ่านไม่ได้ให้เป็น null ห้ามเดาว่าเป็น 0
+  const RUNS_MAX = 70;
+  const weekNow = () => Math.floor((Date.now() + 7 * 3600e3 - 4 * 86400e3) / (7 * 86400e3));
+  const runsLeft = (floor) => {
+    // หน้าต่างดันเปิดอยู่ ใช้เลขที่เกมแสดง
+    const row = document.querySelector(`#dungeon-floors .dungeon-floor[data-floor="${floor}"] .dungeon-floor-runs b`);
+    const seen = shown(document.getElementById('dungeon-window')) && shown(row) ? /^\s*(\d+)\s*\/\s*\d+\s*$/.exec(row.textContent) : null;
+    if (seen) return Number(seen[1]);
+    const lab = self.labWeek;
+    if (!lab || !Number.isFinite(lab.week)) return null;
+    if (lab.week < weekNow()) return RUNS_MAX; // ข้อมูลของสัปดาห์ก่อน สัปดาห์นี้ยังไม่ได้ลง
+    const used = (floor === 2 ? lab.runs2 : lab.runs) ?? lab.clears;
+    return Number.isFinite(used) ? Math.max(0, RUNS_MAX - used) : null;
   };
 
   // ---- ขั้นตอนในเมือง ----
@@ -467,6 +558,7 @@
     if (!atNpc && (away <= CFG.npcNear || (away <= CFG.npcRange && walk?.tries >= CFG.npcTries))) { atNpc = true; walk = null; }
     if (!atNpc) { walkTo(TOWN, NPC); return 'เดินกลับไปหาดร.เวกา'; }
     if (opt.role !== 'leader') return 'รอหัวหน้าพาเข้า';
+    if (runsLeft(opt.floor) === 0) return `⚠️ ชั้น ${opt.floor} ครบ ${RUNS_MAX} รอบของสัปดาห์นี้แล้ว หยุดไม่พาเข้า (นับใหม่วันจันทร์ เที่ยงคืน)`;
     const enter = document.getElementById('dungeon-enter');
     if (!shown(document.getElementById('dungeon-window'))) {
       const wait = CFG.backToTownMs - (Date.now() - leftLabAt);
@@ -569,7 +661,7 @@
     return ![...document.querySelectorAll('#party-panel .party-member:not(.self):not(.away)')].some((row) => !row.classList.contains('dead'));
   };
 
-  // กดเกิดจุดเดิม เสีย Silver ของตัวเองทุกครั้ง พระกดทุกครั้งที่ตาย คนอื่นกดเมื่อตายหมดทั้งตี้
+  // กดเกิดจุดเดิม เสีย Silver ของตัวเองทุกครั้ง เปิด toggle เกิดจุดเดิมไว้กดทุกครั้งที่ตาย ไม่ได้เปิดกดเมื่อตายหมดทั้งตี้
   let selfRevives = 0;
   let wipedAt = 0;
   const selfReviveStep = (opt) => {
@@ -582,7 +674,7 @@
     // หน้าต่างอาจถูกพับอยู่ จึงดูแค่ว่าเกมเปิดหน้าต่างและปุ่มไว้หรือไม่
     if (!shown(box) || !button || button.hidden || button.disabled) { if (!shown(box)) selfRevives = 0; return ''; }
     if (due('selfRevive', CFG.selfReviveRetryMs)) { selfRevives += 1; button.click(); }
-    return selfRevives > 3 ? '⚠️ กดเกิดจุดเดิมแล้วไม่ฟื้น Silver อาจไม่พอ' : (opt.priest ? 'พระ: กดเกิดจุดเดิม' : 'ตายหมดทั้งตี้ กดเกิดด้วยเงินตัวเอง');
+    return selfRevives > 3 ? '⚠️ กดเกิดจุดเดิมแล้วไม่ฟื้น Silver อาจไม่พอ' : (opt.priest ? 'ตาย กดเกิดจุดเดิม' : 'ตายหมดทั้งตี้ กดเกิดด้วยเงินตัวเอง');
   };
 
   // toggle เช็ค Auto: ที่เดียวที่ extension กดปุ่ม Auto ในดัน ช่วงตีดับอยู่ก็เปิดคืน กดห่างกันอย่างน้อย 3 วินาที
@@ -718,10 +810,12 @@
     const name = (frame.querySelector('.tf-name')?.textContent || '').trim();
     const job = /clone-([a-z]+)/.exec(art)?.[1] || JOBS.find(([, label]) => name === `${label} Clone`)?.[0] || '';
     const [hp, max] = (frame.querySelector('.tf-hp')?.textContent || '').split('/').map((part) => parseInt(part.replace(/[^0-9]/g, ''), 10));
-    return { job, name, hp: hp || 0, max: max || 0 };
+    const tag = frame.querySelector('.tf-tag');
+    const leader = shown(tag) && tag.classList.contains('boss'); // เกมตัดคำว่า Leader ออกจากชื่อแล้วมาแสดงเป็น tag
+    return { job, name, leader, hp: hp || 0, max: max || 0 };
   };
   // เลือดลดลงไม่มากคือตัวเดิมที่กำลังโดนตี ยังไม่นับว่าเปลี่ยนเป้า
-  const sameTarget = (a, b) => !!a && !!b && a.job === b.job && a.name === b.name && a.max === b.max && a.hp <= b.hp && a.hp > b.hp - b.max * 0.1;
+  const sameTarget = (a, b) => !!a && !!b && a.job === b.job && !!a.leader === !!b.leader && a.name === b.name && a.max === b.max && a.hp <= b.hp && a.hp > b.hp - b.max * 0.1;
   const mobsOnScreen = () => {
     const me = position();
     const rect = gameCanvas()?.getBoundingClientRect();
@@ -730,16 +824,20 @@
     const seen = [];
     for (const [id, mob] of mobsAt) {
       if (!mob.alive || !mobJobs.has(id)) continue;
-      if (Math.abs(mob.x - me.x) <= rect.width / scale / 2 && Math.abs(mob.y - me.y) <= rect.height / scale / 2) seen.push({ id, job: mobJobs.get(id), ...mob });
+      if (Math.abs(mob.x - me.x) <= rect.width / scale / 2 && Math.abs(mob.y - me.y) <= rect.height / scale / 2) seen.push({ id, job: mobJobs.get(id), leader: mobLeads.has(id), ...mob });
     }
     return seen;
   };
+  const LATE = 1000;
   const huntStep = () => {
     const now = Date.now();
     if (!self.id) return;
-    const list = settings().hunt;
+    const opt = settings();
+    let list = opt.hunt;
+    // Templar ยืนตีอยู่และมีตัวฮีล ตีตัวฮีลก่อนเสมอ ไม่แตะรายการที่ตั้งไว้
+    if (tank.phase === 'stand' && mobsOnScreen().some((mob) => HEALERS.includes(mob.job))) list = [...new Set([...list.filter((job) => HEALERS.includes(job)), ...HEALERS, ...list])];
     const idle = (text) => { hunt.settled = null; hunt.presses = 0; hunt.text = text; };
-    if (!list.length) { hunt.text = ''; return; }
+    if (!list.length && !opt.lateLead) { hunt.text = ''; return; }
     if (area() !== LAB || (self.area && self.area !== LAB)) { hunt.autoLost = 0; hunt.skip.clear(); hunt.pausedUntil = 0; idle('ใช้ตอนตีในห้องแล็บ'); return; }
     if (followOn()) { idle('ตัวนี้เดินตามหัวตี้ ไม่เลือกมอน'); return; }
     if (hunt.autoLost >= 2) { idle('⚠️ กดเปลี่ยนเป้าแล้ว Auto ดับ รอบนี้จึงไม่เลือกเป้าให้ (ตั้งบอทเป็นบัฟอย่างเดียวอยู่หรือไม่)'); return; }
@@ -751,14 +849,17 @@
       return;
     }
     if (run.reviving) { idle('ชุบเพื่อนก่อน'); return; } // ชุบมาก่อนทุกอย่าง
+    if (tank.phase && tank.phase !== 'stand') { idle('Templar กำลังเดินซ้ายขวา ไม่เลือกมอน'); return; }
     if (now - hunt.pressAt < CFG.huntPressMs) return;
     const target = targetNow();
     // แถบเป้าหมายอาจเปลี่ยนช้ากว่าที่กด อ่านตอนนั้นจะได้ชื่อตัวเก่า รอให้เปลี่ยนก่อนค่อยตัดสินใจ
     if (hunt.presses && now - hunt.pressAt < CFG.huntSlowMs && sameTarget(target, hunt.before)) return;
     const rank = (job) => { const at = list.indexOf(job); return at < 0 ? list.length : at; };
+    // ตี Leader ทีหลัง: Leader ทุกตัวอยู่หลังตัวธรรมดาทุกตัว แล้วจึงเรียงตามรายการ
+    const order = (mob) => rank(mob.job) + (opt.lateLead && mob.leader ? LATE : 0);
     const seen = mobsOnScreen();
     const old = hunt.settled;
-    if (old && (!target || target.job !== old.job || target.max !== old.max || target.hp > old.hp + old.max * 0.2)) {
+    if (old && (!target || target.job !== old.job || !!target.leader !== !!old.leader || target.max !== old.max || target.hp > old.hp + old.max * 0.2)) {
       // เปลี่ยนเป้าทั้งที่ตัวที่เราเลือกยังไม่ล้ม แปลว่าบอทเดินไปไม่ถึง ข้ามตัวนั้นไปก่อน
       if (old.chosen && now - old.at > CFG.huntHoldMs && mobsAt.get(old.id)?.alive) hunt.skip.set(old.id, now + CFG.huntSkipMs);
       hunt.settled = null; hunt.presses = 0;
@@ -771,22 +872,224 @@
       return;
     }
     hunt.saw = true;
-    const label = `${target.job ? jobName(target.job) : target.name}${rank(target.job) < list.length ? ` (ลำดับ ${rank(target.job) + 1})` : ' (นอกรายการ)'}`;
+    const label = `${target.leader ? 'Leader ' : ''}${target.job ? jobName(target.job) : target.name}${rank(target.job) < list.length ? ` (ลำดับ ${rank(target.job) + 1})` : list.length ? ' (นอกรายการ)' : ''}`;
+    const best = Math.min(Infinity, ...seen.filter((mob) => (hunt.skip.get(mob.id) ?? 0) <= now).map(order)); // ไม่มีตัวไหนให้เลือกเลย ก็ตีตัวนี้ต่อ
+    // ตัวที่เลือกแล้วตีจนล้มเสมอ ยกเว้นตี Leader อยู่แล้วมีตัวธรรมดาเข้ามาในจอ
+    if (hunt.settled && opt.lateLead && target.leader && best < LATE && now >= hunt.pausedUntil) { hunt.settled = null; hunt.presses = 0; }
     if (hunt.settled) { hunt.settled.hp = target.hp; hunt.text = `กำลังตี ${label}`; return; }
     const settle = () => {
-      const same = seen.filter((mob) => mob.job === target.job).sort((a, b) => Math.abs(a.hp - target.hp) - Math.abs(b.hp - target.hp))[0];
+      const same = seen.filter((mob) => mob.job === target.job && mob.leader === !!target.leader).sort((a, b) => Math.abs(a.hp - target.hp) - Math.abs(b.hp - target.hp))[0];
       hunt.settled = { ...target, at: now, id: same?.id, chosen: hunt.presses > 0 };
       hunt.presses = 0;
       hunt.text = `กำลังตี ${label}`;
     };
-    const best = Math.min(list.length, ...seen.filter((mob) => (hunt.skip.get(mob.id) ?? 0) <= now).map((mob) => rank(mob.job)));
-    if (best >= rank(target.job) || now < hunt.pausedUntil) { settle(); return; }
+    if (best >= order(target) || now < hunt.pausedUntil) { settle(); return; }
     // เกมวนทีละตัวจากใกล้ไปไกล ให้วนได้ไม่เกินสองรอบของที่เห็น
     if (hunt.presses >= Math.min(40, seen.length * 2 + 2)) { hunt.pausedUntil = now + CFG.huntPauseMs; settle(); return; }
     hunt.presses += 1; hunt.pressAt = now; hunt.before = target;
-    hunt.text = `หา ${jobName(list[best])} (ลำดับ ${best + 1})`;
+    const want = list[best % LATE];
+    hunt.text = want ? `หา ${jobName(want)} (ลำดับ ${(best % LATE) + 1})` : 'หาตัวที่ไม่ใช่ Leader';
     press('cycleTarget', 'ControlLeft', 30);
   };
+
+  // ---- Templar ----
+  // เดินมาถึงมอนแล้ว (เป้าเลือดลดและอยู่ใกล้) เดินซ้ายขวาข้างละ 1.5 วินาทีพร้อม dash จนมอนในจอหมด
+  // กดปุ่มเดินของเกม Auto ไม่ดับ แต่เกมไม่ให้ Auto ตีหรือใช้สกิลระหว่างกดเดิน จะตีได้ช่วงที่หยุด
+  // เหลือ 6 ตัวหรือน้อยกว่า (10 ตัวถ้ามีตัวฮีล) เลิกเดินและ dash ให้ Auto ตี
+  // เปิด toggle หยุดยืนไว้: มอนไม่ลดเลย 21 วินาที หยุดราว 8 วินาทีให้ใช้ Grand Light 2 รอบ แล้วเดินต่อ
+  // เลือกอาชีพไว้: เหลือเท่าที่ตั้ง (1-6 ตัว) หรือน้อยกว่าสลับไปอาชีพนั้น มอนหมดแล้วกลับเป็น Templar และเดินขึ้นเล็กน้อย
+  const TANK = 'templar';
+  const tank = { phase: '', side: 'left', home: null, until: 0, startedAt: 0, legAt: 0, dashed: false, held: '', at: null, movedAt: 0, fewAt: 0, low: 0, lowAt: 0, stallAt: 0, stallCasts: 0, standAt: 0, manyAt: 0, clearAt: 0, targetAt: 0, swapAt: 0, stay: false, up: false, upUntil: 0, text: '' };
+  const WALK_KEYS = { left: 'KeyA', right: 'KeyD', up: 'KeyW', down: 'KeyS' };
+  const SIDE_NAMES = { left: 'ซ้าย', right: 'ขวา', up: 'ขึ้น', down: 'ลง' };
+  // เกมปล่อยปุ่มเองเมื่อหน้าต่างเสียโฟกัสหรือคลิกช่องพิมพ์ กดซ้ำทุกครั้งได้ ปุ่มที่ค้างอยู่แล้วเกมไม่นับซ้ำ
+  const holdKey = (side) => {
+    const code = keyCode(side, WALK_KEYS[side]);
+    if (tank.held && tank.held !== code) releaseKey();
+    tank.held = code;
+    fireKey('keydown', code);
+  };
+  const releaseKey = () => { if (tank.held) fireKey('keyup', tank.held); tank.held = ''; };
+  const stopTank = (text) => { releaseKey(); tank.phase = ''; tank.fewAt = tank.standAt = tank.manyAt = 0; tank.upUntil = 0; tank.text = text; };
+  // ส่งคำสั่งเปลี่ยนอาชีพแบบเดียวกับที่ปุ่มในหน้าต่างเกมส่ง คำสั่งนี้ซื้ออาชีพไม่ได้ (การปลดล็อกเป็นอีกคำสั่ง) และส่งเฉพาะอาชีพที่ปลดล็อกแล้ว
+  // เปลี่ยนสำเร็จหรือไม่ดูจากอาชีพในข้อมูลตัวละคร ยังไม่เปลี่ยนก็ส่งใหม่
+  const changeJob = (job) => {
+    if (self.deadUntil || self.classId === job || Date.now() - jobAt < CFG.swapCooldownMs) return;
+    if (job !== TANK && !swapJobs().some(([id]) => id === job)) return;
+    if (!socket || socket.readyState !== NativeWebSocket.OPEN || !due('swap', CFG.swapRetryMs)) return;
+    socket.send(JSON.stringify({ type: 'changeClass', classId: job }));
+  };
+  // อาชีพที่ตัวนี้เปลี่ยนไปได้
+  const swapJobs = () => {
+    const open = self.classUnlocks || [];
+    const extra = open.filter((job) => !JOBS.some(([id]) => id === job)).map((job) => [job, $(`#job-menu .job-opt[data-id="${job}"]`)?.getAttribute('aria-label') || job]);
+    return [...JOBS.filter(([id], i) => i < BASE_JOBS || open.includes(id)), ...extra].filter(([id]) => id !== TANK);
+  };
+  const hpRate = () => {
+    const [hp, max] = (document.getElementById('hp-text')?.textContent || '').split(/[/+]/).map((part) => parseInt(part.replace(/[^0-9]/g, ''), 10));
+    return max > 0 ? hp / max : 1;
+  };
+  // ใช้ Grand Light ทันทีที่คูลดาวน์หมด ส่งคำสั่งแบบเดียวกับปุ่มสกิลของเกม เป็นสกิลรอบตัว ไม่มีเวลาร่าย ไม่ต้องมีเป้า จึงใช้ระหว่างเดินได้
+  const useGrand = (seen) => {
+    if (self.skillLevels && !(self.skillLevels[GRAND] > 0)) return 'ยังไม่ได้เรียน Grand Light';
+    const wait = grandWait();
+    if (wait > 0) return `Grand Light อีก ${Math.ceil(wait / 1000)} วิ`;
+    if (hpRate() < CFG.grandMinHp) return 'เลือดน้อย ไม่ใช้ Grand Light';
+    const me = position();
+    if (!seen.some((mob) => dist(mob, me) <= CFG.grandReach)) return 'Grand Light พร้อม รอมอนในวง';
+    if (socket?.readyState === NativeWebSocket.OPEN && due('grand', CFG.grandRetryMs)) socket.send(JSON.stringify({ type: 'skill', skill: GRAND }));
+    return 'ใช้ Grand Light';
+  };
+  // Shield Sacrificial Strike เป็นสกิลรอบตัวเหมือนกัน ใช้ทุก 5 วินาที แต่ไม่แย่งจังหวะ เลือด และ SP ของ Grand Light
+  const useStrike = (seen) => {
+    if (self.skillLevels && !(self.skillLevels[STRIKE] > 0)) return '';
+    const clock = Date.now() + grand.clock;
+    if (hpRate() < CFG.strikeMinHp) return ' · เลือดน้อย ไม่ใช้ Strike';
+    if (strikeAt > clock || Date.now() - struckAt < CFG.strikeEveryMs || self.sp < CFG.strikeMinSp) return '';
+    const grandIn = grand.readyAt - clock;
+    if (grandIn < CFG.strikeHoldMs && grandIn > -CFG.strikeYieldMs) return '';
+    const me = position();
+    if (!seen.some((mob) => dist(mob, me) <= CFG.strikeReach)) return '';
+    if (socket?.readyState === NativeWebSocket.OPEN && due('strike', CFG.grandRetryMs)) socket.send(JSON.stringify({ type: 'skill', skill: STRIKE }));
+    return ' · ใช้ Strike';
+  };
+  // เดินสี่เหลี่ยม: ซ้าย ขึ้น ขวา ลง ขาไปเดินตามเวลา ขากลับเดินจนถึงแนวจุดเริ่ม
+  // dash ออกไม่เท่ากันทุกด้าน ถ้าจับเวลาอย่างเดียววงจะค่อยๆ เลื่อนออกจากที่เดิม
+  // ห้องในแล็บเป็นตาราง 4x4 ช่องละ 1536 พิกเซล มีประตูได้ทั้งสี่ด้าน
+  const ROOM = 1536;
+  const roomMid = (value) => Math.floor(value / ROOM) * ROOM + ROOM / 2;
+  const squareHome = (me) => {
+    const fit = (value) => Math.min(roomMid(value) + CFG.tankSquareRoom, Math.max(roomMid(value) - CFG.tankSquareRoom + CFG.tankSquareSpan, value));
+    return { x: fit(me.x), y: fit(me.y), midX: roomMid(me.x), midY: roomMid(me.y) };
+  };
+  // เหลือทางในด้านนี้อีกกี่พิกเซล
+  const squareRoom = (side, me) => ({
+    left: me.x - (tank.home.midX - CFG.tankSquareRoom), up: me.y - (tank.home.midY - CFG.tankSquareRoom),
+    right: tank.home.x - me.x, down: tank.home.y - me.y,
+  })[side];
+  const nextSide = (side, square) => (square ? { left: 'up', up: 'right', right: 'down' }[side] || 'left' : side === 'left' ? 'right' : 'left');
+  const tankStep = () => {
+    if (!self.id) return;
+    const now = Date.now();
+    const opt = settings();
+    if (!opt.tank) { if (tank.phase || tank.held || tank.text) stopTank(''); return; }
+    const inLab = area() === LAB && self.area === LAB;
+    if (!inLab || run.ended || labEnded() || now - run.leavingAt < CFG.leavingMs) {
+      // มอนตัวสุดท้ายตายแล้วเกมนับว่าจบดันทันที กลับเป็น Templar ก่อนไปหีบ แต่ห้ามแตะอะไรตอนกำลังเปิดหีบ
+      const back = inLab && opt.swapJob && self.classId === opt.swapJob && !self.deadUntil && !run.openClickedAt && !self.depths?.opening;
+      stopTank(back ? 'จบดันแล้ว กลับเป็น Templar' : 'ใช้ตอนตีในห้องแล็บ');
+      tank.stay = tank.up = false; tank.clearAt = tank.swapAt = 0;
+      if (back) changeJob(TANK);
+      return;
+    }
+    if (self.deadUntil) { stopTank('ตายอยู่ รอเกิด'); return; }
+    if (followOn(opt)) { stopTank('ตัวนี้เดินตามหัวตี้ จึงไม่เดินซ้ายขวา'); return; }
+    if (run.reviving) { stopTank('ชุบเพื่อนก่อน'); return; }
+    // นับจากข้อมูลมอนที่เกมส่งมา (เลขประจำตัว ตำแหน่ง ตายหรือยัง) ได้ครบทุกตัวในจอโดยไม่ต้องไล่เปลี่ยนเป้า
+    const seen = mobsOnScreen();
+    if (seen.length) tank.clearAt = 0; else tank.clearAt ||= now;
+    const clear = !!tank.clearAt && now - tank.clearAt >= CFG.tankClearMs;
+
+    if (opt.swapJob && self.classId === opt.swapJob) {
+      tank.swapAt = 0;
+      if (targetNow() || !isAuto() || !tank.targetAt) tank.targetAt = now;
+      if (clear || (hunt.saw && now - tank.targetAt >= CFG.tankNoTargetMs)) tank.up = true;
+      // หมดแล้วครั้งหนึ่งต้องกลับเป็น Templar แม้มอนห้องถัดไปโผล่มาก่อนหมดคูลดาวน์
+      stopTank(tank.up ? 'มอนหมดแล้ว กลับเป็น Templar' : `เก็บที่เหลือ ${seen.length} ตัวด้วย ${jobName(opt.swapJob)}`);
+      if (tank.up) changeJob(TANK);
+      return;
+    }
+    tank.targetAt = 0;
+    if (self.classId !== TANK) { stopTank(self.classId ? 'ใช้ตอนเล่นอาชีพ Templar' : 'รอข้อมูลอาชีพ'); return; }
+
+    if (clear) {
+      if (tank.phase) { stopTank(''); if (opt.swapJob) tank.up = true; }
+      tank.stay = false; tank.swapAt = 0;
+    }
+    if (tank.up && !tank.upUntil) { tank.up = false; if (clear) tank.upUntil = now + CFG.tankUpMs; } // เจอมอนแล้วไม่ต้องเดินขึ้น
+    if (tank.upUntil) {
+      if (now < tank.upUntil) { holdKey('up'); tank.text = 'มอนหมดแล้ว เดินขึ้น'; return; }
+      tank.upUntil = 0; releaseKey();
+    }
+    if (clear) { tank.text = 'รอเจอมอน'; return; }
+    if (!isAuto()) { stopTank('รอ Auto เปิด'); return; }
+
+    if (!tank.phase) {
+      const target = targetNow();
+      const me = position();
+      if (target) hunt.saw = true;
+      const near = !!target && seen.some((mob) => (!target.job || mob.job === target.job) && dist(mob, me) <= CFG.tankNear);
+      if (!near || !(target.hp < target.max)) {
+        tank.text = !target && seen.length && !hunt.saw ? 'รอเป้าหมาย (ต้องเปิดแถบเลือดเป้าหมาย Focus ในตั้งค่าเกม)' : 'รอเดินถึงมอน';
+        return;
+      }
+      tank.phase = 'delay'; tank.low = seen.length; tank.lowAt = now; tank.stallAt = 0; tank.side = 'left'; tank.home = null; tank.until = now + CFG.tankDelayMs; tank.startedAt = now;
+    }
+
+    if (opt.swapJob && !tank.stay && now - tank.startedAt >= CFG.tankCountAfterMs) {
+      if (seen.length && seen.length <= opt.swapFew) tank.fewAt ||= now; else { tank.fewAt = 0; tank.swapAt = 0; }
+      if (tank.fewAt && now - tank.fewAt >= CFG.tankFewMs) {
+        tank.swapAt ||= now;
+        if (now - tank.swapAt < CFG.swapGiveUpMs) {
+          releaseKey(); tank.phase = 'swap';
+          tank.text = `เหลือ ${seen.length} ตัว เปลี่ยนเป็น ${jobName(opt.swapJob)}`;
+          changeJob(opt.swapJob);
+          return;
+        }
+        tank.stay = true; // เปลี่ยนไม่ได้ อย่ายืนรอ เดินซ้ายขวาต่อจนหมดห้อง
+      }
+    }
+    if (tank.phase === 'swap') { tank.home = null; tank.phase = 'rest'; tank.until = now; } // มอนเพิ่มมาใหม่หรือเปลี่ยนไม่สำเร็จ
+
+    const count = `${tank.stay ? `⚠️ เปลี่ยนเป็น ${jobName(opt.swapJob)} ไม่ได้ · ` : ''}มอนในจอ ${seen.length} ตัว`;
+    // เหลือน้อยแล้วไม่ต้องเดินและ dash ให้ Auto ตีเต็มที่ มีตัวฮีลอยู่ให้เลิกเดินเร็วขึ้น ไม่อย่างนั้นฮีลกลับจนไม่ตาย
+    const heal = seen.some((mob) => HEALERS.includes(mob.job));
+    // มอนลดหรือยัง: มีตัวตาย หรือจำนวนในจอต่ำกว่าที่เคยเห็น
+    if (seen.length < tank.low) { tank.low = seen.length; tank.lowAt = now; }
+    if (killAt > tank.lowAt) { tank.low = seen.length; tank.lowAt = killAt; }
+    if (!opt.stallStand) { tank.stallAt = 0; tank.lowAt = now; } // ปิดไว้ไม่หยุด เปิดเมื่อไรค่อยเริ่มนับ
+    const noDrop = now - tank.lowAt;
+    if (!tank.stallAt && tank.phase === 'walk' && noDrop >= CFG.tankStallMs && (grandWait() <= 0 || noDrop >= CFG.tankStallWaitMs)) { tank.stallAt = now; tank.stallCasts = grand.casts; }
+    const stall = !!tank.stallAt && now - tank.stallAt < (grand.casts - tank.stallCasts < 2 ? CFG.tankStallMaxMs : CFG.tankStallStandMs);
+    if (tank.stallAt && !stall) { tank.stallAt = 0; tank.low = seen.length; tank.lowAt = now; } // ครบแล้วเดินต่อ เริ่มนับใหม่แม้ยังไม่มีตัวตาย
+    const few = now - tank.startedAt >= CFG.tankCountAfterMs && seen.length <= (heal ? CFG.tankHealStand : CFG.tankStand);
+    if (few) { tank.standAt ||= now; tank.manyAt = 0; } else { tank.standAt = 0; tank.manyAt ||= now; }
+    if (stall) {
+      releaseKey(); tank.phase = 'stand'; tank.manyAt = now - CFG.tankManyMs;
+      tank.text = `มอนไม่ลด หยุดใช้สกิล · ${useGrand(seen)} · ${count}`;
+      return;
+    }
+    if (tank.phase === 'stand' ? few || now - tank.manyAt < CFG.tankManyMs : few && now - tank.standAt >= CFG.tankFewMs) {
+      releaseKey(); tank.phase = 'stand';
+      tank.text = `${heal ? 'ยืนตีตัวฮีลก่อน' : 'เหลือน้อย ไม่เดินแล้ว ให้ Auto ตี'} · ${count}`;
+      return;
+    }
+    if (tank.phase === 'stand') { tank.home = null; tank.phase = 'rest'; tank.until = now; tank.low = seen.length; tank.lowAt = now; }
+    const skill = useGrand(seen) + useStrike(seen);
+    if (tank.phase === 'walk') {
+      const me = position();
+      if (!tank.at || me.x !== tank.at.x || me.y !== tank.at.y) { tank.at = me; tank.movedAt = now; }
+      const room = opt.square && tank.home ? squareRoom(tank.side, me) : Infinity;
+      if (now < tank.until && room > 0 && now - tank.movedAt < CFG.tankStuckMs) {
+        holdKey(tank.side);
+        if (!tank.dashed && room >= CFG.tankDashPx && now - tank.legAt >= CFG.tankDashAt && now - sent.dashAt >= CFG.tankDashEveryMs) { tank.dashed = true; press('dash', 'ShiftLeft'); }
+        tank.text = `เดิน${SIDE_NAMES[tank.side]} · ${skill} · ${count}`;
+        return;
+      }
+      tank.side = nextSide(tank.side, opt.square); // จบด้านแล้วไปด้านต่อไปเลย ไม่หยุด
+      tank.until = now;
+    }
+    tank.text = `ถึงมอนแล้ว · ${skill} · ${count}`;
+    if (now < tank.until) return;
+    // เริ่มวงใหม่ (เพิ่งถึงมอน หรือยืนตีมาแล้วขยับที่) ใช้ที่ยืนอยู่เป็นมุมเริ่ม
+    if (!opt.square) { tank.home = null; if (tank.side !== 'right') tank.side = 'left'; }
+    else if (!tank.home) { tank.side = 'left'; tank.home = squareHome(position()); }
+    const back = opt.square && (tank.side === 'right' || tank.side === 'down');
+    tank.phase = 'walk'; tank.legAt = now; tank.until = now + (back ? CFG.tankSquareMs : opt.square ? CFG.tankSquareGoMs : CFG.tankWalkMs); tank.dashed = false; tank.at = null; tank.movedAt = now;
+    holdKey(tank.side);
+  };
+  // ปิดหรือรีเฟรชหน้ากลางคัน อย่าทิ้งปุ่มเดินค้างไว้
+  window.addEventListener('pagehide', releaseKey);
 
   // ---- Auto Dash ----
   // เดินในห้องแล็บโดยไม่มีเป้าขึ้น ให้ dash ไปทางที่กำลังเดิน ส่งคำสั่งแบบเดียวกับที่ปุ่ม Dash ของเกมส่ง
@@ -808,7 +1111,7 @@
   };
   const dashStep = () => {
     const now = Date.now();
-    if (!self.id || area() !== LAB || self.area !== LAB || !settings().dash) { targetAt = now; return; }
+    if (!self.id || area() !== LAB || self.area !== LAB || !settings().dash || tank.phase || tank.held) { targetAt = now; return; } // Templar dash เองระหว่างเดินซ้ายขวา
     if (targetNow()) { targetAt = now; hunt.saw = true; return; }
     if (now - targetAt < CFG.dashClearMs || now - sent.dashAt < CFG.dashEveryMs) return;
     if (run.openClickedAt || bossChest()?.opened) return; // อยู่ที่หีบแล้ว ไม่ต้องไปไหนต่อ
@@ -867,7 +1170,7 @@
     if (rising && selfRevives <= 3) return rising;
 
     if (self.deadUntil) {
-      const accept = document.getElementById('revive-accept'); // พระชุบมา แต่ตั้งเกมให้ถามก่อน
+      const accept = document.getElementById('revive-accept'); // เพื่อนชุบมา แต่ตั้งเกมให้ถามก่อน
       if (ready(accept)) { if (due('accept', 1500)) accept.click(); return 'เพื่อนชุบมา กดฟื้น'; }
       if (!depths || !partyWiped()) { run.allDeadAt = 0; return rising || 'ตายอยู่ รอเพื่อนชุบ'; }
       const chest = bossChest();
@@ -942,7 +1245,8 @@
       input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s}
       input[type=checkbox]:checked{background:#2a9d5c} input[type=checkbox]:checked::after{left:18px}
       input[type=checkbox]:focus-visible{outline:2px solid #8cf} input[type=number]{width:44px;background:#0c111b;color:#eef;border:1px solid #3a4d68;border-radius:4px}
-      #wipeLimit,#followDist{width:36px}
+      #wipeLimit,#followDist,#swapFew{width:36px}
+      .swap{display:flex;align-items:center;gap:6px;white-space:nowrap} .hunt .swap select{flex:1;min-width:0;margin:0}
       .grow{flex:1} .count{margin-right:8px;color:#ffd86b;font-variant-numeric:tabular-nums}
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
       .update:hover{background:#2c3f60} .update:focus-visible{outline:2px solid #8cf} .update.fresh{background:#2a9d5c;color:#fff}
@@ -967,13 +1271,20 @@
       <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
       <label>ลูกทีม<input type="checkbox" id="member"></label>
       <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
+      <div class="last" id="runs" title="ของตัวละครนี้ตัวเดียว นับใหม่วันจันทร์ เที่ยงคืน ชั้นที่เลือกเหลือ 0 หัวหน้าจะไม่พาเข้า"></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
       <label title="เปิด Auto เฉพาะตอนตีในห้องแล็บ บอสตายแล้วปิด Auto ไว้จนกว่าจะเข้าแล็บรอบใหม่ อยากใช้ Auto ที่แมพอื่นให้ปิด toggle นี้ก่อน">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
-      <label>พระ (เกิดจุดเดิม)<input type="checkbox" id="priest"></label>
+      <label title="ตายในห้องแล็บ กดเกิดจุดเดิมให้ทุกครั้ง เสีย Silver ของตัวนี้">เกิดจุดเดิมเอง<input type="checkbox" id="priest"></label>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       <label title="ในห้องแล็บ ตอนเดินและไม่มีเป้าหมายขึ้น จะ dash ไปทางที่กำลังเดินทุกครั้งที่คูลดาวน์หมด ส่งคำสั่งไปที่เกมโดยตรง">💨 Auto Dash<input type="checkbox" id="dash"></label>
+      <label title="ใช้ในห้องแล็บตอนเล่นอาชีพ Templar ถึงมอนแล้วเดินซ้าย 1.5 วินาที ขวา 1.5 วินาที ไม่หยุด พร้อม dash ใช้ Grand Light ทันทีที่คูลดาวน์หมด และ Shield Sacrificial Strike ทุก 5 วินาที สลับไปจนเหลือ 6 ตัวหรือน้อยกว่า (มี Cleric หรือ Nekobaku อยู่: 10 ตัว และตีสองตัวนี้ก่อน) แล้วเลิกเดินให้ Auto ตี ระหว่างกดเดินเกมไม่ให้ Auto ตีหรือใช้สกิลอื่น">🛡️ Templar เดินซ้ายขวา<input type="checkbox" id="tank"></label>
+      <label id="squareRow" title="เปิด: เดินเป็นสี่เหลี่ยม ซ้าย ขึ้น ขวา ลง ด้านละราว 1.2 วินาที กลับมาที่มุมเริ่มทุกรอบ ปิด: เดินซ้ายขวาแบบเดิม อย่างอื่นเหมือนกันหมด">◻️ เดินเป็นสี่เหลี่ยม<input type="checkbox" id="square"></label>
+      <label id="stallRow" title="เปิด: เดินไป 21 วินาที (Grand Light 3 รอบ) แล้วมอนไม่ลดเลย หยุดยืนราว 8 วินาทีให้ใช้ Grand Light อีก 2 รอบ แล้วเดินต่อ ใช้ได้ทั้งเดินซ้ายขวาและสี่เหลี่ยม ปิด: เดินต่อไม่หยุด">⏸️ มอนไม่ลด 21 วิ หยุดยืน<input type="checkbox" id="stallStand"></label>
+      <div class="hunt" id="tankBox" title="มอนในจอเหลือเท่านี้หรือน้อยกว่า (1-6 ตัว) เปลี่ยนเป็นอาชีพที่เลือก เริ่มนับหลังเดินซ้ายขวาไปแล้ว 10 วินาที มอนหมดแล้วกลับเป็น Templar และเดินขึ้นเล็กน้อย"><div class="swap">เหลือ <input type="number" id="swapFew" min="1" max="6" aria-label="มอนเหลือกี่ตัวจึงเปลี่ยนอาชีพ"> ตัว เป็น
+        <select id="swapJob" aria-label="อาชีพที่จะเปลี่ยนไปเมื่อมอนเหลือน้อย"></select></div><small id="tankText"></small></div>
       <label for="follow" id="followRow" title="ใช้ในห้องแล็บ สำหรับตัวที่ไม่ตีมอน ไกลกว่าที่ตั้งจะเปิด Auto เดินตาม ถึงระยะแล้วปิด Auto ยืนรอ หัวตี้เข้ามาใกล้กว่านั้นจะถอยออก หีบขึ้นแล้วเดินไปเปิดตามปกติ"><span class="grow">👣 ตามหัวตี้ ห่าง <input type="number" id="followDist" min="3" max="60" aria-label="ทิ้งระยะห่างจากหัวตี้กี่พิกัด"> พิกัด</span><input type="checkbox" id="follow"></label>
       <div class="last" id="followText"></div>
+      <label title="ใช้ตอนตีในห้องแล็บขณะ Auto เปิด ทุกอาชีพ เป้าเป็น Leader และยังมีตัวธรรมดาในจอ จะกด Ctrl เปลี่ยนไปตัวธรรมดา เหลือแต่ Leader แล้วจึงตี มาก่อนลำดับตีมอน">👑 ตี Leader ทีหลัง<input type="checkbox" id="lateLead"></label>
       <div class="hunt" title="ใช้ตอนตีในห้องแล็บขณะ Auto เปิด ไม่มีตัวในรายการอยู่ในจอก็ตีตามที่ Auto เลือก"><span>🎯 ลำดับตีมอน</span><ol id="huntList"></ol>
         <select id="huntAdd" aria-label="เพิ่มมอนที่จะตีก่อน"></select><small id="huntText"></small></div>
       <div class="status" id="status"></div>
@@ -998,6 +1309,7 @@
       if (e.target.value && !list.includes(e.target.value)) save({ hunt: [...list, e.target.value] });
       hunt.settled = null; e.target.value = ''; e.target.blur(); render();
     };
+    get('swapJob').onchange = (e) => { save({ swapJob: e.target.value }); tank.stay = false; tank.swapAt = 0; e.target.blur(); render(); };
     get('huntList').onclick = (e) => {
       const button = e.target.closest('button');
       if (!button) return;
@@ -1008,6 +1320,7 @@
       if (button.dataset.move) list.splice(at + Number(button.dataset.move), 0, job);
       save({ hunt: list }); hunt.settled = null; render();
     };
+    get('swapFew').onchange = (e) => { save({ swapFew: Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(e.target.value)) || CFG.tankFewer)) }); tank.stay = false; tank.swapAt = 0; e.target.blur(); render(); };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     get('followDist').onchange = (e) => { save({ followDist: Math.max(3, Math.min(60, Math.round(Number(e.target.value)) || CFG.followDist)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
@@ -1071,12 +1384,26 @@
       const options = (jobs) => jobs.filter(([id]) => !opt.hunt.includes(id)).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
       get('huntAdd').innerHTML = `<option value="">+ เพิ่มมอนที่จะตีก่อน</option><optgroup label="อาชีพหลัก">${options(JOBS.slice(0, BASE_JOBS))}</optgroup><optgroup label="อาชีพขั้นสูง">${options(JOBS.slice(BASE_JOBS))}</optgroup>`;
     }
+    const jobs = opt.tank ? swapJobs() : [];
+    if (opt.swapJob && !jobs.some(([id]) => id === opt.swapJob)) jobs.push([opt.swapJob, jobName(opt.swapJob)]);
+    const jobsDrawn = `${self.id}|${jobs.join()}`;
+    if (get('swapJob').dataset.drawn !== jobsDrawn) {
+      get('swapJob').dataset.drawn = jobsDrawn;
+      get('swapJob').replaceChildren(new Option('ไม่เปลี่ยนอาชีพ', ''), ...jobs.map(([id, label]) => new Option(label, id)));
+    }
+    if (root.activeElement !== get('swapFew')) get('swapFew').value = opt.swapFew;
+    if (root.activeElement !== get('swapJob')) get('swapJob').value = opt.swapJob;
+    get('tankBox').style.display = get('squareRow').style.display = get('stallRow').style.display = opt.tank ? '' : 'none';
+    if (get('tankText').textContent !== tank.text) get('tankText').textContent = tank.text;
     get('huntAdd').disabled = !self.id;
     if (get('huntText').textContent !== hunt.text) get('huntText').textContent = hunt.text;
     get('wipeCount').textContent = String(wipes.count);
     // ลูกทีมไปตามชั้นที่หัวหน้าเลือก ไม่ต้องตั้ง
     get('floors').style.display = opt.role === 'member' ? 'none' : '';
     for (const tab of root.querySelectorAll('#floors button')) { tab.setAttribute('aria-pressed', String(Number(tab.dataset.floor) === opt.floor)); tab.disabled = !self.id; }
+    const left = [1, 2].map((floor) => `ชั้น ${floor}: ${runsLeft(floor) ?? '?'}/${RUNS_MAX}`);
+    const runsText = self.id ? `รอบที่เหลือสัปดาห์นี้ ${left.join(' · ')}` : '';
+    if (get('runs').textContent !== runsText) get('runs').textContent = runsText;
     get('payNote').style.display = opt.role ? '' : 'none';
     if (root.activeElement !== get('wipeLimit')) get('wipeLimit').value = opt.wipeLimit;
     // เฉพาะลูกทีม
@@ -1125,6 +1452,7 @@
   setInterval(() => { if (panel) try { huntStep(); } catch (error) { console.error('[Lab Loop]', error); } }, CFG.huntTickMs);
 
   setInterval(() => { if (panel) try { followStep(); } catch (error) { console.error('[Lab Loop]', error); } }, CFG.followTickMs);
+  setInterval(() => { if (panel) try { tankStep(); } catch (error) { releaseKey(); console.error('[Lab Loop]', error); } }, CFG.tankTickMs);
   setInterval(() => { if (panel) try { dashStep(); } catch (error) { console.error('[Lab Loop]', error); } }, CFG.dashTickMs);
 
   window.__labLoop = { state: () => ({ self: { id: self.id, area: self.area, depths: self.depths }, run, walk, position: position() }) };
