@@ -40,11 +40,29 @@
     grandRetryMs: 300, // ส่ง Grand Light แล้วยังไม่ออก ส่งซ้ำห่างกันเท่านี้
     grandReach: 150, // รัศมีของ Grand Light ไม่มีมอนในวงไม่ใช้
     grandMinHp: 0.45, // Grand Light ใช้ HP 35% เลือดต่ำกว่านี้ไม่ใช้
-    strikeEveryMs: 5000, // ใช้ Strike ห่างกันเท่านี้ (คูลดาวน์จริง 2 วินาที)
     strikeReach: 170, // รัศมีของ Shield Sacrificial Strike
     strikeMinHp: 0.5, // Strike ใช้ HP 3% เลือดต่ำกว่านี้ไม่ใช้ เก็บไว้ให้ Grand Light
     strikeMinSp: 50, // Strike ใช้ SP 10 เหลือให้ Grand Light 40
     strikeHoldMs: 500, // Grand Light จะพร้อมในเท่านี้ ให้ Strike รอก่อน
+    skillGapMs: 150, // ส่งสกิลห่างกันอย่างน้อยเท่านี้ ไม่ส่งสองสกิลพร้อมกัน
+    barrierMinHp: 0.5, // Light-Reflect Barrier ใช้ HP 5% เลือดต่ำกว่านี้ไม่ใช้
+    barrierMinSp: 65, // Light-Reflect ใช้ SP 25 เหลือให้ Grand Light 40
+    prepWaitMs: 4000, // เตรียมของ: ถอนของหรือเปิดคลังแล้วรอเท่านี้
+    prepOutMs: 3000, // ยาหมดทั้งกระเป๋าและคลังต่อเนื่องนานเท่านี้ จึงออกจากดัน
+    prepTries: 2, // ถอนของชิ้นเดิมไม่สำเร็จครบเท่านี้ เลิกลองในรอบนี้
+    prepMaxWeight: 0.85, // ถอนแล้วกระเป๋าต้องไม่หนักเกินเท่านี้ (90% เกมไม่ให้โจมตี)
+    shopPriceMs: 10000, // ซื้อของ: รอราคาตลาดกลางนานเท่านี้
+    shopSettleMs: 1500, // ราคาตลาดมาแล้วรอให้นิ่งก่อนเลือกของ
+    shopArriveMs: 12000, // กดซื้อแล้วรอของเข้ากระเป๋าเท่านี้ (เกมเองรอคำตอบ 10 วินาที)
+    shopRetryMs: 60000, // ซื้อไม่ได้เพราะราคาหรือเงิน ลองใหม่ทุกเท่านี้
+    shopMaxTimes: 3, // ซื้อของชิ้นเดิมไม่เกินเท่านี้ใน shopWindowMs
+    shopWindowMs: 600000,
+    fullExitMs: 10000, // ครบทั้งสองชั้นแล้วรอเท่านี้ก่อนออกไปหน้าเลือกตัวละคร
+    fullRetryMs: 5000,
+    fullTries: 3,
+    prepSettleMs: 10000, // เข้าแมพใหม่ เช็คค่าบอทและอาชีพนานเท่านี้
+    prepSaveMs: 1500, // ตั้งค่าบอทแล้วรอเกมบันทึก (0.6 วินาที) ก่อนเข้าดัน
+    prepClassMs: 12000, // เปลี่ยนเป็น Templar ไม่สำเร็จนานเท่านี้ ลงดันต่อพร้อม ⚠️
     strikeYieldMs: 1500, // Grand Light พร้อมแล้วยังไม่ออกนานเท่านี้ Strike ไม่ต้องรอแล้ว
     tankDashEveryMs: 2050, // คูลดาวน์ dash ของเกมคือ 2 วินาที ยังไม่หมดให้รอแล้ว dash ในข้างนั้นเมื่อพร้อม
     tankStuckMs: 800, // กดเดินแล้วพิกัดไม่ขยับนานเท่านี้ (ติดกำแพง) เปลี่ยนข้างเลย
@@ -201,30 +219,50 @@
   // คูลดาวน์ของ Grand Light เกมส่งเวลาที่จะพร้อมมา (ตามนาฬิกาของเซิร์ฟเวอร์) ทุกครั้งที่สกิลออก รวมส่วนที่ลดคูลดาวน์แล้ว
   const GRAND = 'lightdevastation';
   const STRIKE = 'sacrificestrike';
+  const BARRIER = 'lightbarrier';
   const grand = { readyAt: 0, clock: 0, casts: 0 };
   let strikeAt = 0; // เวลาที่ Strike จะพร้อม
-  let struckAt = 0; // เวลาที่ Strike ออกล่าสุด
+  let barrierAt = 0; // เวลาที่ Light-Reflect Barrier จะพร้อม
   const readGrand = (msg) => {
     if (Number.isFinite(msg.time)) grand.clock = msg.time - Date.now();
     const rows = msg.cdRows;
     if (!rows) return;
     if (rows.reset || rows.del?.includes(GRAND)) grand.readyAt = 0;
     if (rows.reset || rows.del?.includes(STRIKE)) strikeAt = 0;
-    if (Number.isFinite(rows.set?.[STRIKE])) {
-      if (!rows.reset && rows.set[STRIKE] > strikeAt) struckAt = Date.now();
-      strikeAt = rows.set[STRIKE];
-    }
+    if (Number.isFinite(rows.set?.[STRIKE])) strikeAt = rows.set[STRIKE];
+    if (rows.reset || rows.del?.includes(BARRIER)) barrierAt = 0;
+    if (Number.isFinite(rows.set?.[BARRIER])) barrierAt = rows.set[BARRIER];
     const at = rows.set?.[GRAND];
     if (!Number.isFinite(at)) return;
     if (!rows.reset && at > grand.readyAt) grand.casts += 1;
     grand.readyAt = at;
   };
   const grandWait = () => Math.max(0, grand.readyAt - Date.now() - grand.clock);
+  // ของในกระเป๋าและในคลัง เกมส่งครบครั้งแรก แล้วส่งเฉพาะชิ้นที่เปลี่ยน
+  const stock = { id: '', ws: null, known: false, bag: {}, vault: null };
+  const applyRows = (counts, rows) => {
+    const next = rows.reset ? {} : { ...counts };
+    Object.assign(next, rows.set);
+    for (const id of rows.del || []) delete next[id];
+    return next;
+  };
+  const readStock = (ws, msg) => {
+    if (stock.id !== self.id) Object.assign(stock, { id: self.id, ws: null, vault: null });
+    if (stock.ws !== ws) Object.assign(stock, { ws, known: false, bag: {} });
+    if (msg.self?.inventory) { stock.bag = { ...msg.self.inventory }; stock.known = true; }
+    // นับว่ารู้ครบเมื่อได้ข้อมูลชุดเต็มเท่านั้น ได้แค่ชิ้นที่เปลี่ยนห้ามเดาว่าชิ้นอื่นหมด
+    if (msg.invRows) { stock.bag = applyRows(stock.bag, msg.invRows); if (msg.invRows.reset || msg.self?.id !== undefined) stock.known = true; }
+    else if (msg.unset?.includes?.('inventory')) stock.bag = {};
+    // ย้ายแมพแล้วเกมอาจไม่ส่งของในคลังซ้ำ ใช้ของที่รู้ล่าสุดต่อ
+    if (msg.self?.storage?.inventory) { stock.vault = { ...msg.self.storage.inventory }; }
+    const rows = msg.bagRows?.storage?.inventory;
+    if (rows) { stock.vault = applyRows(stock.vault, rows); }
+  };
   let jobAt = 0; // เวลาที่เกมบอกว่าอาชีพเปลี่ยนล่าสุด
   const onMessage = (ws, data) => {
     if (ws === socket) heardAt = Date.now();
     else if ((opened.get(ws) ?? 0) < (opened.get(socket) ?? 0)) return; // socket เก่า
-    if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows|players|mobs|mobInfo|mg)"/.test(data)) return;
+    if (typeof data !== 'string' || !/"(self|unset|cdRows|party|partyRows|players|mobs|mobInfo|mg|invRows|bagRows)"/.test(data)) return;
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
@@ -236,7 +274,7 @@
       if (at) track(m.id, at.x, at.y);
     }
     const hasSelf = msg.self && typeof msg.self === 'object' && !Array.isArray(msg.self);
-    if (!hasSelf && !Array.isArray(msg.unset) && !msg.cdRows && !msg.mobs && !msg.mobInfo && !msg.mg) return;
+    if (!hasSelf && !Array.isArray(msg.unset) && !msg.cdRows && !msg.mobs && !msg.mobInfo && !msg.mg && !msg.invRows && !msg.bagRows) return;
     // ย้ายแมพ เกมจะเปิด socket ใหม่และส่งข้อมูลเต็ม (มี id) มาอีกครั้ง ข้อความที่ค้างมาจาก socket เก่าต้องทิ้งเหมือนที่เกมทำ
     // ไม่อย่างนั้นข้อมูลตัวละครจะหายทั้งชุด แล้วบอทหยุดนิ่งจนกว่าจะรีเฟรช
     if (ws !== socket) { if (!hasSelf || msg.self.id === undefined) return; socket = ws; self = {}; steps.length = 0; setTimeout(tick, 0); } // เช็คทันที ถ้าถูกพาออกจากแล็บจะได้ปิด Auto ก่อนไปตีมอน
@@ -248,6 +286,7 @@
       if (steps.length > 60) steps.shift();
     }
     for (const key of msg.unset || []) delete self[key];
+    readStock(ws, msg);
     readMobs(msg);
     if (msg.self?.depths) countWipe();
   };
@@ -492,7 +531,8 @@
   // ---- ค่าที่ผู้ใช้ตั้ง แยกตามตัวละคร ----
   const STORE = 'labLoop.v1';
   const readAll = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  const SWITCHES = ['priest', 'wipeLeave', 'dash', 'follow', 'tank', 'square', 'stallStand', 'lateLead'];
+  const SWITCHES = ['priest', 'wipeLeave', 'dash', 'follow', 'tank', 'square', 'stallStand', 'prep', 'prepBuy', 'lateLead'];
+  const amount = (value, normal, max) => Math.max(1, Math.min(max, Math.round(Number(value)) || normal));
   const settings = () => {
     const saved = (self.id && readAll()[self.id]) || {};
     // role: 'leader' | 'member' | '' (ปิด) ค่าจากเวอร์ชันก่อนเก็บเป็น on + leader
@@ -504,10 +544,12 @@
     opt.hunt = Array.isArray(saved.hunt) ? saved.hunt.filter((job) => JOBS.some(([id]) => id === job)) : [];
     opt.squareMs = CFG.tankSquareGoMs.includes(saved.squareMs) ? saved.squareMs : CFG.tankSquareGoMs.at(-1);
     opt.swapFew = Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(saved.swapFew)) || CFG.tankFewer));
+    opt.potionAmount = amount(saved.potionAmount, 200, 5000); // ถอนยา Yellow, Blue ทีละกี่ขวด
+    opt.buffAmount = amount(saved.buffAmount, 5, 100); // ถอน Berserk, Divine, ใบเคลือบ ทีละกี่ชิ้น
     opt.swapJob = typeof saved.swapJob === 'string' && saved.swapJob !== 'templar' ? saved.swapJob : ''; // '' = ไม่สลับอาชีพ
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
     // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
-    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => !['dash', 'follow', 'tank', 'square', 'stallStand', 'lateLead'].includes(name) && opt[name]));
+    opt.checkAuto = saved.checkAuto ?? (!!role || SWITCHES.some((name) => !['dash', 'follow', 'tank', 'square', 'stallStand', 'prep', 'prepBuy', 'lateLead'].includes(name) && opt[name]));
     return opt;
   };
   const save = (patch) => {
@@ -534,11 +576,35 @@
     return Number.isFinite(used) ? Math.max(0, RUNS_MAX - used) : null;
   };
 
+  // ชั้นที่เลือกครบแล้วและรู้แน่ว่าอีกชั้นยังเหลือ: ลงอีกชั้นแทน ค่าที่ผู้ใช้เลือกไว้ไม่เปลี่ยน สัปดาห์หน้ากลับมาชั้นเดิมเอง
+  const floorNow = (opt) => (runsLeft(opt.floor) === 0 && runsLeft(3 - opt.floor) > 0 ? 3 - opt.floor : opt.floor);
+  // ครบทั้งสองชั้น: ออกไปหน้าเลือกตัวละครด้วยปุ่มของเกม สัปดาห์ละครั้งต่อตัว กลับเข้ามาเล่นอย่างอื่นจะได้ไม่ถูกพาออกอีก
+  const FULL_STORE = 'labLoop.full.v1';
+  const readFull = () => { try { return JSON.parse(localStorage.getItem(FULL_STORE)) || {}; } catch { return {}; } };
+  const allFull = () => runsLeft(1) === 0 && runsLeft(2) === 0;
+  const full = { id: '', at: 0, tries: 0, triedAt: 0 };
+  const fullStep = () => {
+    const now = Date.now();
+    if (full.id !== self.id) Object.assign(full, { id: self.id, at: 0, tries: 0, triedAt: 0 });
+    const text = `ครบ ${RUNS_MAX} รอบทั้งสองชั้นแล้ว`;
+    if (!full.tries && readFull()[self.id] === weekNow()) return `${text} หยุดลงดัน (นับใหม่วันจันทร์ เที่ยงคืน)`;
+    full.at ||= now;
+    const wait = CFG.fullExitMs - (now - full.at);
+    if (wait > 0) return `${text} จะออกไปหน้าเลือกตัวละครใน ${Math.ceil(wait / 1000)} วิ`;
+    if (now - full.triedAt < CFG.fullRetryMs) return `${text} กำลังออกไปหน้าเลือกตัวละคร`;
+    const button = $('#character-switch .cs-manage');
+    if (!button || full.tries >= CFG.fullTries) return `⚠️ ${text} แต่ออกไปหน้าเลือกตัวละครไม่ได้ ออกเองได้เลย`;
+    try { localStorage.setItem(FULL_STORE, JSON.stringify({ ...readFull(), [self.id]: weekNow() })); } catch {}
+    full.tries += 1; full.triedAt = now;
+    button.click();
+    return `${text} กำลังออกไปหน้าเลือกตัวละคร`;
+  };
+
   // ---- ขั้นตอนในเมือง ----
   let lastPlace = '';
   let leftLabAt = 0;
   let atNpc = false;
-  const townStep = (opt) => {
+  const townStep = (opt, preparing) => {
     run = newRun();
     // เชื่อหน้าต่างเกิดของเกมด้วย ถ้าไม่มีแล้วแปลว่าฟื้นแล้ว
     if (self.deadUntil && shown(document.getElementById('death-window'))) {
@@ -548,7 +614,12 @@
       return 'ตายอยู่ใน Neon Sprawl กดเกิดก่อน';
     }
     if (isAuto()) setAuto(false); // กันเดินหนี NPC
+    if (allFull()) return fullStep();
+    full.at = 0;
+    // ของหมดและเติมไม่ได้: หัวหน้าไม่พาเข้า ลูกทีมไม่กดพร้อม เติมของแล้วทำต่อเอง
+    if (prep.stop && !preparing) return `⚠️ หยุดลงดัน: ${prep.stop}`;
     const yes = document.getElementById('lr-yes');
+    if (ready(yes) && preparing) return preparing;
     if (ready(yes)) { if (due('ready', 1000)) yes.click(); return 'กดพร้อมแล้ว'; }
     if (shown(document.getElementById('lab-ready-window'))) return 'รอทุกคนกดพร้อม';
     const me = position();
@@ -558,8 +629,10 @@
     if (away > CFG.npcRange) atNpc = false;
     if (!atNpc && (away <= CFG.npcNear || (away <= CFG.npcRange && walk?.tries >= CFG.npcTries))) { atNpc = true; walk = null; }
     if (!atNpc) { walkTo(TOWN, NPC); return 'เดินกลับไปหาดร.เวกา'; }
+    if (preparing) return preparing;
     if (opt.role !== 'leader') return 'รอหัวหน้าพาเข้า';
-    if (runsLeft(opt.floor) === 0) return `⚠️ ชั้น ${opt.floor} ครบ ${RUNS_MAX} รอบของสัปดาห์นี้แล้ว หยุดไม่พาเข้า (นับใหม่วันจันทร์ เที่ยงคืน)`;
+    const go = floorNow(opt);
+    if (runsLeft(go) === 0) return `⚠️ ชั้น ${go} ครบ ${RUNS_MAX} รอบของสัปดาห์นี้แล้ว หยุดไม่พาเข้า (นับใหม่วันจันทร์ เที่ยงคืน)`;
     const enter = document.getElementById('dungeon-enter');
     if (!shown(document.getElementById('dungeon-window'))) {
       const wait = CFG.backToTownMs - (Date.now() - leftLabAt);
@@ -574,11 +647,11 @@
     const pressed = (el) => el.getAttribute('aria-pressed') === 'true';
     const kind = document.querySelector('#dungeon-window .dungeon-kind[data-kind="clonelab"]');
     if (kind && !pressed(kind)) { if (due('kind', 1000)) kind.click(); return 'เลือกห้องทดลองโคลนนิ่ง'; }
-    const floor = document.querySelector(`#dungeon-window .dungeon-floor[data-floor="${opt.floor}"]`);
-    if (!floor) return `⚠️ ไม่เจอปุ่มเลือกชั้น ${opt.floor} ในหน้าต่างดัน จึงไม่กดเข้า`;
-    if (!pressed(floor)) { if (due('floor', 1000)) floor.click(); return `เลือกชั้น ${opt.floor}`; }
+    const floor = document.querySelector(`#dungeon-window .dungeon-floor[data-floor="${go}"]`);
+    if (!floor) return `⚠️ ไม่เจอปุ่มเลือกชั้น ${go} ในหน้าต่างดัน จึงไม่กดเข้า`;
+    if (!pressed(floor)) { if (due('floor', 1000)) floor.click(); return `เลือกชั้น ${go}`; }
     const named = enter.textContent.match(/ชั้น\s*(\d)/)?.[1];
-    if (named && Number(named) !== opt.floor) return `รอปุ่มเข้าเปลี่ยนเป็นชั้น ${opt.floor}`;
+    if (named && Number(named) !== go) return `รอปุ่มเข้าเปลี่ยนเป็นชั้น ${go}`;
     // เกมบอกว่ายังอยู่ไกลเวกา ปุ่มจะเป็น "เดินไปหา" ไม่ใช่ปุ่มเข้า กดแล้วเกมพาเดินไปและเปิดหน้าต่างให้เอง
     if (enter.textContent.includes('🧭')) { if (ready(enter) && due('enter', CFG.enterRetryMs)) enter.click(); return 'ให้เกมพาเดินไปหาดร.เวกา'; }
     // มีกี่คนก็เข้าได้ เกมปิดปุ่มไว้เองจนกว่าทุกคนในตี้จะมาครบ
@@ -589,7 +662,7 @@
       return why ? `ยังเข้าไม่ได้: ${why}` : 'รอเพื่อนในตี้มาครบ';
     }
     if (due('enter', CFG.enterRetryMs)) enter.click();
-    return `กดพาปาร์ตี้เข้าชั้น ${opt.floor} แล้ว`;
+    return `กดพาปาร์ตี้เข้าชั้น ${go} แล้ว${go === opt.floor ? '' : ` (ชั้น ${opt.floor} ครบแล้ว)`}`;
   };
 
   // ---- ขั้นตอนในดัน ----
@@ -931,6 +1004,12 @@
     return max > 0 ? hp / max : 1;
   };
   // ใช้ Grand Light ทันทีที่คูลดาวน์หมด ส่งคำสั่งแบบเดียวกับปุ่มสกิลของเกม เป็นสกิลรอบตัว ไม่มีเวลาร่าย ไม่ต้องมีเป้า จึงใช้ระหว่างเดินได้
+  let castAt = 0; // เวลาที่ส่งคำสั่งสกิลล่าสุด
+  const cast = (skill) => {
+    if (socket?.readyState !== NativeWebSocket.OPEN || Date.now() - castAt < CFG.skillGapMs || !due(skill, CFG.grandRetryMs)) return;
+    castAt = Date.now();
+    socket.send(JSON.stringify({ type: 'skill', skill }));
+  };
   const useGrand = (seen) => {
     if (self.skillLevels && !(self.skillLevels[GRAND] > 0)) return 'ยังไม่ได้เรียน Grand Light';
     const wait = grandWait();
@@ -938,20 +1017,28 @@
     if (hpRate() < CFG.grandMinHp) return 'เลือดน้อย ไม่ใช้ Grand Light';
     const me = position();
     if (!seen.some((mob) => dist(mob, me) <= CFG.grandReach)) return 'Grand Light พร้อม รอมอนในวง';
-    if (socket?.readyState === NativeWebSocket.OPEN && due('grand', CFG.grandRetryMs)) socket.send(JSON.stringify({ type: 'skill', skill: GRAND }));
+    cast(GRAND);
     return 'ใช้ Grand Light';
   };
-  // Shield Sacrificial Strike เป็นสกิลรอบตัวเหมือนกัน ใช้ทุก 5 วินาที แต่ไม่แย่งจังหวะ เลือด และ SP ของ Grand Light
+  // Grand Light กำลังจะพร้อม ให้สกิลอื่นรอก่อน
+  const grandFirst = () => { const wait = grand.readyAt - Date.now() - grand.clock; return wait < CFG.strikeHoldMs && wait > -CFG.strikeYieldMs; };
+  // Light-Reflect Barrier เป็นบัฟตัวเอง สะท้อนดาเมจ 6 วินาที ใช้ทุกครั้งที่คูลดาวน์หมดเมื่อมีมอนใกล้ตัว
+  const useBarrier = (seen) => {
+    if (self.skillLevels && !(self.skillLevels[BARRIER] > 0)) return '';
+    if (barrierAt > Date.now() + grand.clock || hpRate() < CFG.barrierMinHp || self.sp < CFG.barrierMinSp || grandFirst()) return '';
+    const me = position();
+    if (!seen.some((mob) => dist(mob, me) <= CFG.tankNear)) return '';
+    cast(BARRIER);
+    return ' · ใช้ Light-Reflect';
+  };
+  // Shield Sacrificial Strike เป็นสกิลรอบตัวเหมือนกัน ใช้ทุกครั้งที่คูลดาวน์หมด แต่ไม่แย่งจังหวะ เลือด และ SP ของ Grand Light
   const useStrike = (seen) => {
     if (self.skillLevels && !(self.skillLevels[STRIKE] > 0)) return '';
-    const clock = Date.now() + grand.clock;
     if (hpRate() < CFG.strikeMinHp) return ' · เลือดน้อย ไม่ใช้ Strike';
-    if (strikeAt > clock || Date.now() - struckAt < CFG.strikeEveryMs || self.sp < CFG.strikeMinSp) return '';
-    const grandIn = grand.readyAt - clock;
-    if (grandIn < CFG.strikeHoldMs && grandIn > -CFG.strikeYieldMs) return '';
+    if (strikeAt > Date.now() + grand.clock || self.sp < CFG.strikeMinSp || grandFirst()) return '';
     const me = position();
     if (!seen.some((mob) => dist(mob, me) <= CFG.strikeReach)) return '';
-    if (socket?.readyState === NativeWebSocket.OPEN && due('strike', CFG.grandRetryMs)) socket.send(JSON.stringify({ type: 'skill', skill: STRIKE }));
+    cast(STRIKE);
     return ' · ใช้ Strike';
   };
   // เดินสี่เหลี่ยม: ซ้าย ขึ้น ขวา ลง ขาไปเดินตามเวลา ขากลับเดินจนถึงแนวจุดเริ่ม
@@ -1057,16 +1144,16 @@
     if (few) { tank.standAt ||= now; tank.manyAt = 0; } else { tank.standAt = 0; tank.manyAt ||= now; }
     if (stall) {
       releaseKey(); tank.phase = 'stand'; tank.manyAt = now - CFG.tankManyMs;
-      tank.text = `มอนไม่ลด หยุดใช้สกิล · ${useGrand(seen)} · ${count}`;
+      tank.text = `มอนไม่ลด หยุดใช้สกิล · ${useGrand(seen)}${useBarrier(seen)}${useStrike(seen)} · ${count}`;
       return;
     }
     if (tank.phase === 'stand' ? few || now - tank.manyAt < CFG.tankManyMs : few && now - tank.standAt >= CFG.tankFewMs) {
       releaseKey(); tank.phase = 'stand';
-      tank.text = `${heal ? 'ยืนตีตัวฮีลก่อน' : 'เหลือน้อย ไม่เดินแล้ว ให้ Auto ตี'} · ${count}`;
+      tank.text = `${heal ? 'ยืนตีตัวฮีลก่อน' : 'เหลือน้อย ไม่เดินแล้ว ให้ Auto ตี'}${useBarrier(seen)}${useStrike(seen)} · ${count}`;
       return;
     }
     if (tank.phase === 'stand') { tank.home = null; tank.phase = 'rest'; tank.until = now; tank.low = seen.length; tank.lowAt = now; }
-    const skill = useGrand(seen) + useStrike(seen);
+    const skill = useGrand(seen) + useBarrier(seen) + useStrike(seen);
     if (tank.phase === 'walk') {
       const me = position();
       if (!tank.at || me.x !== tank.at.x || me.y !== tank.at.y) { tank.at = me; tank.movedAt = now; }
@@ -1089,6 +1176,235 @@
     tank.phase = 'walk'; tank.legAt = now; tank.until = now + (back ? CFG.tankSquareMs : opt.square ? opt.squareMs : CFG.tankWalkMs); tank.dashed = false; tank.at = null; tank.movedAt = now;
     holdKey(tank.side);
   };
+  // ---- เตรียมของก่อนลงดัน (Templar) ----
+  // ก่อนเข้าดันเป็น Templar, ให้บอทของเกมใช้ Divine Scroll ใบเคลือบธาตุมืด และยา, ของชิ้นไหนหมดถอนจากคลังมาเติม
+  // คลังหมดจึงซื้อที่ร้าน Silver เฉพาะเมื่อเปิด toggle ซื้อเพิ่ม ทั้ง 5 อย่างสำคัญเท่ากัน ชิ้นไหนหมดและเติมไม่ได้: ไม่ลงดัน ถ้าอยู่ในดันและในคลังก็หมด (ซื้อไม่ได้ด้วย): ออก
+  // buy: ซื้อครั้งละกี่ชิ้น cap: ราคาต่อชิ้นสูงสุดที่ยอมซื้อ (1.5 เท่าของราคาวันที่ 30 ธ.ค. 2026)
+  const PREP = [
+    { id: 'yellow_potion', name: 'Yellow', weight: 0.1, potion: true, buy: 200, cap: 90 },
+    { id: 'blue_potion', name: 'Blue', weight: 0.1, potion: true, buy: 200, cap: 150 },
+    { id: 'berserk_potion', name: 'Berserk', weight: 1, level: 85, buff: 'haste', buy: 5, cap: 3750 },
+    { id: 'divine_scroll', name: 'Divine', weight: 1, buff: 'divinescroll', buy: 1, cap: 57000 },
+    { id: 'weapon_coat_dark', name: 'เคลือบมืด', weight: 1, buff: 'wcoat_dark', buy: 5, cap: 1200 },
+  ];
+  const prep = { place: '', at: 0, setAt: 0, classAt: 0, tries: {}, sentAt: 0, waiting: '', askedAt: 0, text: '', stop: '', out: '', outAt: 0 };
+  // ช่องตั้งค่าบอทของเกมอยู่ในหน้าตลอดแม้หน้าต่างบอทปิด กดแล้วเกมบันทึกเอง เรียงตามลำดับที่ต้องกดตอนเปิด
+  const checkbox = (find) => ({ get: () => find()?.checked, set: (on) => { const el = find(); if (el && !el.disabled && el.checked !== on) el.click(); } });
+  const BOT = {
+    element: {
+      want: 'dark',
+      get: () => $('#bot-coat-weapon-element [aria-checked="true"]')?.dataset.element,
+      set: (value) => $(`#bot-coat-weapon-element [data-element="${value}"]`)?.click(),
+    },
+    coat: { want: true, ...checkbox(() => document.getElementById('bot-coat-weapon')) },
+    divine: { want: true, ...checkbox(() => document.getElementById('bot-divine')) },
+    hp: { want: true, ...checkbox(() => document.getElementById('bot-potion-enabled')) },
+    yellow: { want: true, ...checkbox(() => [...document.querySelectorAll('.bot-potion-tiers label')].find((label) => label.querySelector('img')?.getAttribute('src')?.includes('yellow_potion'))?.querySelector('input')) },
+    sp: { want: true, ...checkbox(() => document.getElementById('bot-sp-enabled')) },
+    aspd: { want: true, ...checkbox(() => document.getElementById('bot-aspd-potion-enabled')) },
+  };
+  // จำค่าเดิมของผู้ใช้ไว้ในเครื่อง รีเฟรชหน้ากลางคันก็ยังคืนได้
+  const BOT_STORE = 'labLoop.bot.v1';
+  const readBot = () => { try { return JSON.parse(localStorage.getItem(BOT_STORE)) || {}; } catch { return {}; } };
+  const writeBot = (all) => { try { localStorage.setItem(BOT_STORE, JSON.stringify(all)); return true; } catch { return false; } };
+  const useBot = () => {
+    const names = Object.keys(BOT);
+    if (names.some((name) => BOT[name].get() === undefined)) return false;
+    if (names.every((name) => BOT[name].get() === BOT[name].want)) return true;
+    const all = readBot();
+    if (!all[self.id]) {
+      all[self.id] = Object.fromEntries(names.map((name) => [name, BOT[name].get()]));
+      if (!writeBot(all)) return false; // จำค่าเดิมไม่ได้ อย่าเปลี่ยน
+    }
+    for (const name of names) if (BOT[name].get() !== BOT[name].want) { BOT[name].set(BOT[name].want); prep.setAt = Date.now(); }
+    return names.every((name) => BOT[name].get() === BOT[name].want);
+  };
+  // คืนค่าเดิม เฉพาะช่องที่ยังเป็นค่าที่เราตั้ง ถ้าผู้ใช้เปลี่ยนเองระหว่างนั้นไม่ไปทับ
+  const restoreBot = () => {
+    const all = readBot();
+    const old = all[self.id];
+    if (!old) return;
+    const names = Object.keys(BOT).reverse();
+    if (names.some((name) => BOT[name].get() === undefined)) return;
+    for (const name of names) if (name in old && BOT[name].get() === BOT[name].want && old[name] !== BOT[name].want) BOT[name].set(old[name]);
+    delete all[self.id]; writeBot(all);
+  };
+  const say = (data) => { if (socket?.readyState !== NativeWebSocket.OPEN) return false; socket.send(JSON.stringify(data)); return true; };
+  // ---- ซื้อที่ร้าน Silver เมื่อคลังหมด ----
+  // ใช้หน้าต่างร้านของเกม: เปิดร้าน แท็บซื้อของ รอราคาตลาดกลาง เลือกของ ตรวจตะกร้ากับราคา กดยืนยันครั้งเดียว รอของเข้ากระเป๋า
+  // กดแล้วของไม่เข้า ห้ามกดซ้ำ จนกว่าของจะเข้าหรือผู้ใช้ปิดเปิด toggle ใหม่
+  const shop = { item: '', at: 0, pricedAt: 0, pressedAt: 0, opened: false, fails: {}, bought: {} };
+  const shopEl = (id) => document.getElementById(`merchant-${id}`);
+  const basket = () => [...document.querySelectorAll('#merchant-buy-basket-items .sale-row')];
+  const number = (text) => Number(text.replace(/,/g, ''));
+  const closeShop = () => {
+    if (shop.opened) {
+      // ล้างเฉพาะของที่เราใส่ มีของผู้ใช้ปนอยู่ไม่แตะ
+      const rows = basket();
+      if (rows.length && rows.every((row) => row.dataset.buyEntry === shop.item)) shopEl('buy-clear')?.click();
+      else rows.find((row) => row.dataset.buyEntry === shop.item)?.querySelector('.buy-remove')?.click();
+      if (shown(shopEl('window'))) $('[data-close="merchant-window"]')?.click();
+    }
+    Object.assign(shop, { item: '', at: 0, pricedAt: 0, pressedAt: 0, opened: false });
+  };
+  // เลิกซื้อกลางคัน กดยืนยันไปแล้วแต่ยังไม่เห็นของ ต้องจำไว้ไม่ให้กดซ้ำ
+  const stopShop = () => {
+    if (!shop.item) return;
+    if (shop.pressedAt) shop.fails[shop.item] = { why: 'ซื้อแล้วยังไม่เห็นของเข้ากระเป๋า ไม่กดซ้ำ', until: Infinity };
+    closeShop();
+  };
+  const failShop = (item, why, until = Date.now() + CFG.shopRetryMs) => { shop.fails[item.id] = { why, until }; closeShop(); };
+  // คืนข้อความเมื่อกำลังซื้อ คืน '' เมื่อซื้อไม่ได้ (เหตุผลอยู่ใน warn) หรือกำลังซื้อชิ้นอื่นอยู่
+  const buyStep = (item, room, warn) => {
+    const now = Date.now();
+    if (shop.item && shop.item !== item.id) return `รอซื้อ ${item.name}`;
+    const failed = shop.fails[item.id];
+    if (failed && now < failed.until) { warn(`คลังหมด ${failed.why}`); return ''; }
+    const fail = (why, until) => { failShop(item, why, until); warn(`คลังหมด ${why}`); return ''; };
+    if (self.deadUntil && !shop.pressedAt) { shop.at = now; return `รอเกิดก่อนซื้อ ${item.name}`; }
+    const windowEl = shopEl('window');
+    if (!shop.item) {
+      const menu = $('[data-toggle="merchant-window"]');
+      if (!menu || menu.hidden || !windowEl) return fail('ซื้อที่นี่ได้เฉพาะ Premium');
+      if (self.maxSlots && self.slots >= self.maxSlots) return fail('กระเป๋าเต็ม ซื้อไม่ได้');
+      if (room < item.buy) return fail('กระเป๋าหนัก ซื้อไม่ได้');
+      if ((shop.bought[item.id] || []).filter((at) => now - at < CFG.shopWindowMs).length >= CFG.shopMaxTimes) return fail(`ซื้อไป ${CFG.shopMaxTimes} ครั้งใน 10 นาทีแล้ว`);
+      if (shown(windowEl) || basket().length) return 'รอปิดหน้าต่างร้านค้าและล้างตะกร้า'; // ผู้ใช้กำลังใช้ร้านอยู่
+      menu.click();
+      Object.assign(shop, { item: item.id, at: now, pricedAt: 0, pressedAt: 0, opened: true });
+      return `เปิดร้าน Silver ซื้อ ${item.name}`;
+    }
+    if (shop.pressedAt) {
+      if (now - shop.pressedAt < CFG.shopArriveMs) return `ซื้อ ${item.name} แล้ว รอของเข้ากระเป๋า`;
+      const said = shopEl('result')?.textContent.trim();
+      return fail(`กดซื้อแล้วของไม่เข้ากระเป๋า ไม่กดซ้ำ${said ? `: ${said.slice(0, 60)}` : ''}`, Infinity);
+    }
+    if (!shown(windowEl)) return fail('หน้าต่างร้านค้าถูกปิด');
+    const tab = $('[data-merchant-tab="buy"]');
+    if (tab?.getAttribute('aria-pressed') !== 'true') { tab?.click(); return `เปิดแท็บซื้อของ (${item.name})`; }
+    // ของที่มาจากตลาดกลางอย่างเดียวกดได้เมื่อราคาตลาดมาแล้ว เกมถามราคาทุกอย่างพร้อมกัน จึงใช้บอกว่าราคาตลาดมาหรือยัง
+    const row = $(`[data-item-detail="merchant-buy-item:${item.id}"]`);
+    const market = [...document.querySelectorAll('#merchant-stock-items .merchant-shelf-item')].some((el) => !el.disabled);
+    if (!market || !row || row.disabled) {
+      shop.pricedAt = 0;
+      if (now - shop.at < CFG.shopPriceMs) return `รอราคาตลาด ${item.name}`;
+      return fail(market && row ? 'ตลาดไม่มีขาย' : market ? 'ไม่เจอในร้าน' : 'ราคาตลาดไม่ขึ้น จึงไม่ซื้อ');
+    }
+    shop.pricedAt ||= now;
+    if (now - shop.pricedAt < CFG.shopSettleMs) return `รอราคาตลาด ${item.name}`;
+    if (basket().some((el) => el.dataset.buyEntry !== item.id)) return fail('มีของอื่นในตะกร้า จึงไม่ซื้อ');
+    if (!basket().length) row.click();
+    const input = basket()[0]?.querySelector('input');
+    if (!input) return fail('ใส่ตะกร้าไม่ได้');
+    const want = Math.min(item.buy, Number(input.max) || item.buy);
+    if (Number(input.value) !== want) { input.value = String(want); input.dispatchEvent(new Event('change', { bubbles: true })); }
+    // ตรวจครั้งสุดท้ายแล้วกดในจังหวะเดียวกัน ราคาเปลี่ยนระหว่างนั้นไม่ได้
+    const rows = basket();
+    const total = /^([\d,.]+) Silver(?: · ([\d,]+))?/.exec(shopEl('buy-total')?.textContent.trim() || '');
+    const line = /^([\d,.]+) S/.exec(rows[0]?.querySelector('.buy-label small')?.textContent.trim() || '');
+    const pieces = total?.[2] ? number(total[2]) : 0;
+    if (rows.length !== 1 || rows[0].dataset.buyEntry !== item.id || Number(rows[0].querySelector('input')?.value) !== want
+      || !total || !line || number(line[1]) !== number(total[1]) || !(pieces >= 1 && pieces <= want)) return fail('ตะกร้าหรือราคารวมไม่ตรง จึงไม่ซื้อ');
+    const price = number(total[1]) / pieces;
+    if (!(price > 0 && price <= item.cap)) return fail(`ราคาชิ้นละ ${Math.ceil(price).toLocaleString('en-US')} เกิน ${item.cap.toLocaleString('en-US')} จึงไม่ซื้อ`);
+    const confirm = shopEl('buy-confirm');
+    if (!confirm || confirm.disabled) return fail(`Silver ไม่พอ (ต้องใช้ ${total[1]})`);
+    shop.pressedAt = now;
+    (shop.bought[item.id] ||= []).push(now);
+    confirm.click();
+    return `ซื้อ ${item.name} ${pieces} ชิ้น รวม ${total[1]} Silver`;
+  };
+  // เติมของที่หมดทีละชิ้น คืนข้อความเมื่อยังรออยู่ หรือเหตุผลที่เติมไม่ได้ใน warn
+  const refill = (item, opt, warn) => {
+    const now = Date.now();
+    if (item.level && self.level < item.level) { warn(`ต้องเลเวล ${item.level}`); return ''; }
+    if (prep.waiting && prep.waiting !== item.id) return '';
+    if (prep.waiting && now - prep.sentAt < CFG.prepWaitMs) return `ถอน ${item.name} จากคลัง`;
+    prep.waiting = '';
+    if ((prep.tries[item.id] || 0) >= CFG.prepTries) { warn('ถอนจากคลังไม่สำเร็จ'); return ''; }
+    // เกมให้เปิดคลังนอกเมือง Aurelia ได้เฉพาะ Premium ปุ่มคลังของเกมจะซ่อนไว้ถ้าใช้ไม่ได้
+    const menu = $('[data-toggle="storage-window"]');
+    if (!menu || menu.hidden) { warn('ถอนที่ Neon ได้เฉพาะ Premium'); return ''; }
+    if (!stock.vault) {
+      // เปิดคลังเสีย Silver จึงขอดูครั้งเดียวต่อการเปิดหน้าเกม
+      if (!prep.askedAt) { if (say({ type: 'storageOpen' })) prep.askedAt = now; return 'เปิดดูคลัง'; }
+      if (now - prep.askedAt < CFG.prepWaitMs) return 'เปิดดูคลัง';
+      warn('อ่านของในคลังไม่ได้'); return '';
+    }
+    const have = stock.vault[item.id] || 0;
+    const room = self.maxWeight ? Math.floor((self.maxWeight * CFG.prepMaxWeight - self.weight) / item.weight) : Infinity;
+    if (have <= 0) {
+      if (opt.prepBuy) return buyStep(item, room, warn);
+      warn('ในคลังก็หมด'); return '';
+    }
+    if (self.maxSlots && self.slots >= self.maxSlots) { warn('กระเป๋าเต็ม ถอนไม่ได้'); return ''; }
+    const quantity = Math.min(item.potion ? opt.potionAmount : opt.buffAmount, have, room);
+    if (!(quantity >= 1)) { warn('กระเป๋าหนัก ถอนไม่ได้'); return ''; }
+    if (say({ type: 'withdraw', item: item.id, quantity })) {
+      prep.waiting = item.id; prep.sentAt = now; prep.tries[item.id] = (prep.tries[item.id] || 0) + 1;
+    }
+    return `ถอน ${item.name} ${quantity} จากคลัง`;
+  };
+  // คืนข้อความเมื่อยังเตรียมไม่เสร็จ คืน '' เมื่อลงดันได้
+  const prepStep = (here, opt) => {
+    if (!here || !self.id) return '';
+    const now = Date.now();
+    if (prep.place !== `${self.id}|${here}|${opt.prep}`) Object.assign(prep, { place: `${self.id}|${here}|${opt.prep}`, at: now, setAt: 0, classAt: 0, tries: {}, waiting: '', text: '', stop: '', out: '', outAt: 0 });
+    const on = opt.tank && opt.prep && (here === LAB || (here === TOWN && !!opt.role));
+    if (!on || !opt.prepBuy) stopShop();
+    if (!on) { restoreBot(); prep.text = prep.stop = prep.out = ''; prep.outAt = 0; return ''; }
+    let busy = '';
+    const warns = [];
+    // ในแล็บสลับไปอาชีพเก็บมอนเองได้ จึงดูเฉพาะตอนเพิ่งเข้า
+    const settling = now - prep.at < CFG.prepSettleMs;
+    if (self.classId && self.classId !== TANK && (here === TOWN || (settling && self.classId !== opt.swapJob))) {
+      prep.classAt ||= now;
+      if (self.classUnlocks && !self.classUnlocks.includes(TANK)) warns.push('ยังไม่ปลดล็อก Templar');
+      else if (now - prep.classAt < CFG.prepClassMs) { changeJob(TANK); busy = 'เปลี่ยนเป็น Templar ก่อนลงดัน'; }
+      else { changeJob(TANK); warns.push('เปลี่ยนเป็น Templar ไม่ได้'); }
+    } else prep.classAt = 0;
+    // ตั้งเฉพาะช่วงแรกของแต่ละแมพ หลังจากนั้นผู้ใช้ปรับเองได้
+    if (settling && !useBot() && now - prep.at > CFG.prepWaitMs) warns.push('ตั้งค่าบอทของเกมไม่ได้');
+    if (now - prep.setAt < CFG.prepSaveMs) busy ||= 'ตั้งค่าบอทก่อนลงดัน'; // รอเกมบันทึกก่อนย้ายแมพ
+    const counts = [];
+    const stops = [];
+    const outs = [];
+    if (!stock.known) { if (settling && here === TOWN) busy ||= 'รอข้อมูลกระเป๋า'; if (busy !== 'รอข้อมูลกระเป๋า') counts.push('รอข้อมูลกระเป๋า'); }
+    else for (const item of PREP) {
+      const count = stock.bag[item.id] || 0;
+      if (count > 0 && prep.waiting === item.id) prep.waiting = '';
+      if (count > 0) { if (shop.item === item.id) closeShop(); delete shop.fails[item.id]; } // ของเข้าแล้ว
+      let why = '';
+      // บัฟยังมีเวลาเหลือ (ครั้งละ 30 นาที) ระหว่างอยู่ในดันยังไม่นับว่าขาด แต่ก่อนเข้ารอบใหม่ต้องมีในกระเป๋าครบ
+      const active = here === LAB && !!item.buff && !!(self.statuses || []).some?.((status) => status?.id === item.buff && status.until > now + grand.clock);
+      if (count <= 0 && active && shop.item !== item.id) why = 'บัฟยังอยู่';
+      else if (count <= 0) {
+        const wait = refill(item, opt, (text) => { why = text; });
+        busy ||= wait;
+        if (!(item.level && self.level < item.level)) { // เลเวลไม่ถึงใช้ไม่ได้อยู่แล้ว ไม่นับ
+          if (!wait && why) stops.push(`${item.name} หมด (${why})`);
+          // รู้แน่ทั้งกระเป๋าและคลังเท่านั้น เปิดซื้อเพิ่มไว้ต้องซื้อไม่ได้ด้วย
+          if (stock.vault && !(stock.vault[item.id] > 0) && (!opt.prepBuy || (!wait && why))) outs.push(item.name);
+        }
+      }
+      counts.push(count > 0 ? `${item.name} ${count}` : `${why === 'บัฟยังอยู่' ? '' : '⚠️ '}${item.name} หมด${why ? ` (${why})` : ''}`);
+    }
+    prep.stop = stops.join(', ');
+    prep.out = outs.join(', ');
+    if (prep.out) prep.outAt ||= now; else prep.outAt = 0;
+    prep.text = [...warns.map((text) => `⚠️ ${text}`), busy, ...counts].filter(Boolean).join(' · ');
+    return busy;
+  };
+  // ของหมดทั้งกระเป๋าและคลังตอนอยู่ในดัน: ออกเลย ยกเว้นบอสตายแล้ว ให้เปิดหีบรับของก่อน
+  const outOfPotion = () => {
+    if (!prep.outAt || Date.now() - prep.outAt < CFG.prepOutMs) return '';
+    const chest = bossChest();
+    if (chest ? !(chest.locked || chest.spent || run.claimedAt) : labEnded()) return '';
+    const why = `${prep.out} หมด ในคลังก็หมด${settings().prepBuy ? ' ซื้อไม่ได้' : ''}`;
+    leave(why);
+    return `⚠️ ${why} ออกจากห้อง`;
+  };
+
   // ปิดหรือรีเฟรชหน้ากลางคัน อย่าทิ้งปุ่มเดินค้างไว้
   window.addEventListener('pagehide', releaseKey);
 
@@ -1165,6 +1481,9 @@
         return `ตายหมดตี้ครบ ${opt.wipeLimit} ครั้ง ออกจากห้อง`;
       }
     }
+
+    const out = outOfPotion();
+    if (out) return out;
 
     const rising = selfReviveStep(opt);
     // กดหลายครั้งแล้วไม่ฟื้น ให้ทำตามขั้นตอนของคนตายปกติต่อ (ยังกดซ้ำเรื่อยๆ)
@@ -1246,7 +1565,7 @@
       input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s}
       input[type=checkbox]:checked{background:#2a9d5c} input[type=checkbox]:checked::after{left:18px}
       input[type=checkbox]:focus-visible{outline:2px solid #8cf} input[type=number]{width:44px;background:#0c111b;color:#eef;border:1px solid #3a4d68;border-radius:4px}
-      #wipeLimit,#followDist,#swapFew{width:36px}
+      #wipeLimit,#followDist,#swapFew{width:36px} #potionAmount{width:52px} #buffAmount{width:40px}
       .swap{display:flex;align-items:center;gap:6px;white-space:nowrap} .hunt .swap select{flex:1;min-width:0;margin:0}
       .grow{flex:1} .count{margin-right:8px;color:#ffd86b;font-variant-numeric:tabular-nums}
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
@@ -1263,33 +1582,53 @@
       .hunt select{width:100%;margin-top:2px;padding:3px 4px;font:inherit;color:#eef;background:#0c111b;border:1px solid #3a4d68;border-radius:4px;cursor:pointer}
       .hunt li button:focus-visible,.hunt select:focus-visible{outline:2px solid #8cf}
       .hunt small{display:block;color:#9fb0c8;font-size:12px;line-height:1.4} .hunt small:empty{display:none}
+      .group{border-top:1px solid #3a4d68}
+      .group>button{display:flex;align-items:center;gap:6px;width:100%;padding:5px 0;font:inherit;font-weight:600;text-align:left;color:#cfe0f5;background:none;border:0;cursor:pointer}
+      .group>button:hover{color:#fff} .group>button:focus-visible{outline:2px solid #8cf}
+      .group>button::before{content:"▾";width:12px;color:#8fa6c4} .group.shut>button::before{content:"▸"}
+      .group>button small{font-weight:400;font-size:12px;color:#9fb0c8} .group>button small.on{color:#7fd6a2}
+      .group>div{padding-bottom:4px} .group.shut>div{display:none} .group .hunt:last-child{border-bottom:0;margin-bottom:0}
+      .status{border-top:1px solid #3a4d68;padding-top:4px} #alert{color:#ffb86b;font-size:12px;line-height:1.4} #alert:empty{display:none}
       .note{color:#ffd86b;font-size:12px;line-height:1.4;padding:2px 0}
       .status{margin-top:4px;color:#9fd8ff;min-height:20px}
       .last{color:#9fb0c8;font-size:12px;line-height:1.4} .last:empty{display:none}
       /* ย่อแล้วเหลือหัวแผงกับบรรทัดสถานะ จะได้ยังเห็น ⚠️ */
-      .small>:not(.head,.status){display:none!important}</style>
+      .small>:not(.head,.status,#alert){display:none!important}</style>
       <div class="box" id="box"><div class="head"><span class="grow">🧬 Lab Loop</span><button type="button" id="fold"></button></div>
+      <section class="group" data-group="run"><button type="button"><span class="grow">ลงดัน</span><small></small></button><div>
       <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
       <label>ลูกทีม<input type="checkbox" id="member"></label>
       <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
-      <div class="last" id="runs" title="ของตัวละครนี้ตัวเดียว นับใหม่วันจันทร์ เที่ยงคืน ชั้นที่เลือกเหลือ 0 หัวหน้าจะไม่พาเข้า"></div>
+      <div class="last" id="runs" title="ของตัวละครนี้ตัวเดียว นับใหม่วันจันทร์ เที่ยงคืน ชั้นที่เลือกเหลือ 0 หัวหน้าจะพาไปอีกชั้นที่ยังเหลือเอง ครบทั้งสองชั้นจะออกไปหน้าเลือกตัวละคร"></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
+      <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
+      </div></section>
+      <section class="group" data-group="fight"><button type="button"><span class="grow">ต่อสู้</span><small></small></button><div>
       <label title="เปิด Auto เฉพาะตอนตีในห้องแล็บ บอสตายแล้วปิด Auto ไว้จนกว่าจะเข้าแล็บรอบใหม่ อยากใช้ Auto ที่แมพอื่นให้ปิด toggle นี้ก่อน">เช็ค Auto<input type="checkbox" id="checkAuto"></label>
       <label title="ตายในห้องแล็บ กดเกิดจุดเดิมให้ทุกครั้ง เสีย Silver ของตัวนี้">เกิดจุดเดิมเอง<input type="checkbox" id="priest"></label>
-      <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       <label title="ในห้องแล็บ ตอนเดินและไม่มีเป้าหมายขึ้น จะ dash ไปทางที่กำลังเดินทุกครั้งที่คูลดาวน์หมด ส่งคำสั่งไปที่เกมโดยตรง">💨 Auto Dash<input type="checkbox" id="dash"></label>
-      <label title="ใช้ในห้องแล็บตอนเล่นอาชีพ Templar ถึงมอนแล้วเดินซ้าย 1.5 วินาที ขวา 1.5 วินาที ไม่หยุด พร้อม dash ใช้ Grand Light ทันทีที่คูลดาวน์หมด และ Shield Sacrificial Strike ทุก 5 วินาที สลับไปจนเหลือ 6 ตัวหรือน้อยกว่า (มี Cleric หรือ Nekobaku อยู่: 10 ตัว และตีสองตัวนี้ก่อน) แล้วเลิกเดินให้ Auto ตี ระหว่างกดเดินเกมไม่ให้ Auto ตีหรือใช้สกิลอื่น">🛡️ Templar เดินซ้ายขวา<input type="checkbox" id="tank"></label>
-      <label id="squareRow" title="เปิด: เดินเป็นสี่เหลี่ยม ซ้าย ขึ้น ขวา ลง ด้านละตามวินาทีที่เลือก กลับมาที่มุมเริ่มทุกรอบ ปิด: เดินซ้ายขวาแบบเดิม อย่างอื่นเหมือนกันหมด">◻️ เดินเป็นสี่เหลี่ยม<input type="checkbox" id="square"></label>
-      <div class="tabs" id="sides" role="group" aria-label="เดินสี่เหลี่ยมด้านละกี่วินาที" title="เดินด้านละกี่วินาที ด้านขวาและลงเดินจนกลับถึงมุมเริ่ม จึงอาจนานกว่านี้เล็กน้อย">${CFG.tankSquareGoMs.map((ms) => `<button type="button" data-ms="${ms}">${ms / 1000} วิ</button>`).join('')}</div>
-      <label id="stallRow" title="เปิด: เดินไป 21 วินาที (Grand Light 3 รอบ) แล้วมอนไม่ลดเลย หยุดยืนราว 8 วินาทีให้ใช้ Grand Light อีก 2 รอบ แล้วเดินต่อ ใช้ได้ทั้งเดินซ้ายขวาและสี่เหลี่ยม ปิด: เดินต่อไม่หยุด">⏸️ มอนไม่ลด 21 วิ หยุดยืน<input type="checkbox" id="stallStand"></label>
-      <div class="hunt" id="tankBox" title="มอนในจอเหลือเท่านี้หรือน้อยกว่า (1-6 ตัว) เปลี่ยนเป็นอาชีพที่เลือก เริ่มนับหลังเดินซ้ายขวาไปแล้ว 10 วินาที มอนหมดแล้วกลับเป็น Templar และเดินขึ้นเล็กน้อย"><div class="swap">เหลือ <input type="number" id="swapFew" min="1" max="6" aria-label="มอนเหลือกี่ตัวจึงเปลี่ยนอาชีพ"> ตัว เป็น
-        <select id="swapJob" aria-label="อาชีพที่จะเปลี่ยนไปเมื่อมอนเหลือน้อย"></select></div><small id="tankText"></small></div>
       <label for="follow" id="followRow" title="ใช้ในห้องแล็บ สำหรับตัวที่ไม่ตีมอน ไกลกว่าที่ตั้งจะเปิด Auto เดินตาม ถึงระยะแล้วปิด Auto ยืนรอ หัวตี้เข้ามาใกล้กว่านั้นจะถอยออก หีบขึ้นแล้วเดินไปเปิดตามปกติ"><span class="grow">👣 ตามหัวตี้ ห่าง <input type="number" id="followDist" min="3" max="60" aria-label="ทิ้งระยะห่างจากหัวตี้กี่พิกัด"> พิกัด</span><input type="checkbox" id="follow"></label>
       <div class="last" id="followText"></div>
       <label title="ใช้ตอนตีในห้องแล็บขณะ Auto เปิด ทุกอาชีพ เป้าเป็น Leader และยังมีตัวธรรมดาในจอ จะกด Ctrl เปลี่ยนไปตัวธรรมดา เหลือแต่ Leader แล้วจึงตี มาก่อนลำดับตีมอน">👑 ตี Leader ทีหลัง<input type="checkbox" id="lateLead"></label>
       <div class="hunt" title="ใช้ตอนตีในห้องแล็บขณะ Auto เปิด ไม่มีตัวในรายการอยู่ในจอก็ตีตามที่ Auto เลือก"><span>🎯 ลำดับตีมอน</span><ol id="huntList"></ol>
         <select id="huntAdd" aria-label="เพิ่มมอนที่จะตีก่อน"></select><small id="huntText"></small></div>
+      </div></section>
+      <section class="group" data-group="tank"><button type="button"><span class="grow">Templar</span><small></small></button><div>
+      <label title="ใช้ในห้องแล็บตอนเล่นอาชีพ Templar ถึงมอนแล้วเดินซ้าย 1.5 วินาที ขวา 1.5 วินาที ไม่หยุด พร้อม dash ใช้ Grand Light ทันทีที่คูลดาวน์หมด กับ Shield Sacrificial Strike และ Light-Reflect Barrier ทุกครั้งที่คูลดาวน์หมด (เลือดไม่ต่ำกว่า 50%) สลับไปจนเหลือ 6 ตัวหรือน้อยกว่า (มี Cleric หรือ Nekobaku อยู่: 10 ตัว และตีสองตัวนี้ก่อน) แล้วเลิกเดินให้ Auto ตี ระหว่างกดเดินเกมไม่ให้ Auto ตีหรือใช้สกิลอื่น">🛡️ Templar เดินซ้ายขวา<input type="checkbox" id="tank"></label>
+      <label id="squareRow" title="เปิด: เดินเป็นสี่เหลี่ยม ซ้าย ขึ้น ขวา ลง ด้านละตามวินาทีที่เลือก กลับมาที่มุมเริ่มทุกรอบ ปิด: เดินซ้ายขวาแบบเดิม อย่างอื่นเหมือนกันหมด">◻️ เดินเป็นสี่เหลี่ยม<input type="checkbox" id="square"></label>
+      <div class="tabs" id="sides" role="group" aria-label="เดินสี่เหลี่ยมด้านละกี่วินาที" title="เดินด้านละกี่วินาที ด้านขวาและลงเดินจนกลับถึงมุมเริ่ม จึงอาจนานกว่านี้เล็กน้อย">${CFG.tankSquareGoMs.map((ms) => `<button type="button" data-ms="${ms}">${ms / 1000} วิ</button>`).join('')}</div>
+      <label id="stallRow" title="เปิด: เดินไป 21 วินาที (Grand Light 3 รอบ) แล้วมอนไม่ลดเลย หยุดยืนราว 8 วินาทีให้ใช้ Grand Light อีก 2 รอบ แล้วเดินต่อ ใช้ได้ทั้งเดินซ้ายขวาและสี่เหลี่ยม ปิด: เดินต่อไม่หยุด">⏸️ มอนไม่ลด 21 วิ หยุดยืน<input type="checkbox" id="stallStand"></label>
+      <div class="hunt" id="tankBox" title="มอนในจอเหลือเท่านี้หรือน้อยกว่า (1-6 ตัว) เปลี่ยนเป็นอาชีพที่เลือก เริ่มนับหลังเดินซ้ายขวาไปแล้ว 10 วินาที มอนหมดแล้วกลับเป็น Templar และเดินขึ้นเล็กน้อย"><div class="swap">เหลือ <input type="number" id="swapFew" min="1" max="6" aria-label="มอนเหลือกี่ตัวจึงเปลี่ยนอาชีพ"> ตัว เป็น
+        <select id="swapJob" aria-label="อาชีพที่จะเปลี่ยนไปเมื่อมอนเหลือน้อย"></select></div><small id="tankText"></small></div>
+      </div></section>
+      <section class="group" data-group="prep"><button type="button"><span class="grow">เตรียมของ</span><small></small></button><div>
+      <label id="prepRow" title="เปิด: ก่อนลงดันเปลี่ยนเป็น Templar ให้บอทของเกมใช้ Divine Scroll ใบเคลือบอาวุธธาตุมืด และยา Yellow, Blue, Berserk ชิ้นไหนหมดถอนจากคลังมาเติม (ที่ Neon ต้องมี Premium เกมคิดค่าเปิดคลัง 100-500 Silver ตามเลเวล) ต้องมีครบทั้ง 5 อย่าง ชิ้นไหนหมดและเติมไม่ได้จะหยุดลงดัน ถ้าอยู่ในดัน บัฟหมดแล้วและเติมไม่ได้จะออกเลย (บอสตายแล้วเปิดหีบก่อน) เลิกใช้แล้วคืนค่าบอทเดิมให้">🧪 เตรียมของก่อนลงดัน<input type="checkbox" id="prep"></label>
+      <label id="buyRow" title="เปิด: ถอนจากคลังก่อนเสมอ ในคลังไม่มีแล้วจึงเปิดร้าน Silver แท็บซื้อของ รอราคาตลาดกลาง แล้วซื้อเฉพาะชิ้นที่หมด ครั้งละ Yellow, Blue 200 Berserk, เคลือบมืด 5 Divine 1 ไม่ซื้อถ้าชิ้นละเกิน Yellow 90 Blue 150 Berserk 3,750 เคลือบมืด 1,200 Divine 57,000 Silver กดซื้อแล้วของไม่เข้าจะไม่กดซ้ำ ที่ Neon และในดันต้องมี Premium">🛒 ซื้อเพิ่มถ้าคลังหมด<input type="checkbox" id="prepBuy"></label>
+      <div class="hunt" id="prepBox"><div class="swap" title="หมดแล้วถอนจากคลังทีละเท่านี้ ยาคือ Yellow, Blue บัฟคือ Berserk, Divine, ใบเคลือบมืด">ถอนยา <input type="number" id="potionAmount" min="1" max="5000" aria-label="ถอนยา Yellow และ Blue ทีละกี่ขวด"> บัฟ <input type="number" id="buffAmount" min="1" max="100" aria-label="ถอน Berserk Divine และใบเคลือบมืด ทีละกี่ชิ้น"></div><small id="prepText"></small></div>
+      <div class="last" id="prepNote">ใช้กับ Templar เปิด 🛡️ Templar เดินซ้ายขวาก่อน</div>
+      </div></section>
       <div class="status" id="status"></div>
+      <div id="alert" role="status"></div>
       <div class="last" id="last"></div>
       <button type="button" class="update" id="update">🔄 อัปเดต</button></div>`;
     const get = (id) => root.getElementById(id);
@@ -1305,6 +1644,7 @@
       };
     }
     for (const name of ['checkAuto', ...SWITCHES]) get(name).onchange = (e) => { save({ [name]: e.target.checked }); e.target.blur(); render(); };
+    get('prepBuy').addEventListener('change', () => { shop.fails = {}; }); // ปิดเปิดใหม่ = ให้ลองซื้อใหม่ได้
     for (const tab of root.querySelectorAll('#floors button')) tab.onclick = () => { save({ floor: Number(tab.dataset.floor) }); tab.blur(); render(); };
     get('huntAdd').onchange = (e) => {
       const list = settings().hunt;
@@ -1324,6 +1664,8 @@
     };
     for (const tab of root.querySelectorAll('#sides button')) tab.onclick = () => { save({ squareMs: Number(tab.dataset.ms) }); tab.blur(); render(); };
     get('swapFew').onchange = (e) => { save({ swapFew: Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(e.target.value)) || CFG.tankFewer)) }); tank.stay = false; tank.swapAt = 0; e.target.blur(); render(); };
+    get('potionAmount').onchange = (e) => { save({ potionAmount: amount(e.target.value, 200, 5000) }); e.target.blur(); render(); };
+    get('buffAmount').onchange = (e) => { save({ buffAmount: amount(e.target.value, 5, 100) }); e.target.blur(); render(); };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     get('followDist').onchange = (e) => { save({ followDist: Math.max(3, Math.min(60, Math.round(Number(e.target.value)) || CFG.followDist)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
@@ -1348,6 +1690,19 @@
       get('fold').setAttribute('aria-label', get('fold').title);
       get('fold').setAttribute('aria-expanded', String(!small));
     };
+    // กลุ่มในแผง ย่อแล้วยังทำงานตามเดิม จำไว้ว่ากลุ่มไหนเปิดอยู่ ครั้งแรกเปิดแค่ "ลงดัน"
+    let groups = { run: true };
+    try { groups = JSON.parse(localStorage.getItem('labLoop.groups')) || groups; } catch {}
+    for (const group of root.querySelectorAll('.group')) {
+      const button = group.querySelector('button');
+      const show = () => { const open = !!groups[group.dataset.group]; group.classList.toggle('shut', !open); button.setAttribute('aria-expanded', String(open)); };
+      show();
+      button.onclick = () => {
+        groups[group.dataset.group] = !groups[group.dataset.group];
+        try { localStorage.setItem('labLoop.groups', JSON.stringify(groups)); } catch {}
+        show(); button.blur(); render();
+      };
+    }
     try { fold(localStorage.getItem('labLoop.small') === '1'); } catch { fold(false); }
     get('fold').onpointerdown = (e) => e.stopPropagation(); // ไม่ให้กลายเป็นการลากแผง
     get('fold').onclick = (e) => {
@@ -1399,6 +1754,11 @@
     if (root.activeElement !== get('swapFew')) get('swapFew').value = opt.swapFew;
     if (root.activeElement !== get('swapJob')) get('swapJob').value = opt.swapJob;
     get('tankBox').style.display = get('squareRow').style.display = get('stallRow').style.display = opt.tank ? '' : 'none';
+    get('prepRow').style.display = opt.tank ? '' : 'none';
+    get('prepBox').style.display = get('buyRow').style.display = opt.tank && opt.prep ? '' : 'none';
+    get('prepNote').style.display = opt.tank ? 'none' : '';
+    for (const name of ['potionAmount', 'buffAmount']) if (root.activeElement !== get(name)) get(name).value = opt[name];
+    if (get('prepText').textContent !== prep.text) get('prepText').textContent = prep.text;
     if (get('tankText').textContent !== tank.text) get('tankText').textContent = tank.text;
     get('huntAdd').disabled = !self.id;
     if (get('huntText').textContent !== hunt.text) get('huntText').textContent = hunt.text;
@@ -1416,6 +1776,26 @@
     if (root.activeElement !== get('followDist')) get('followDist').value = opt.followDist;
     const following = opt.role === 'member' && opt.follow ? follow.text : '';
     if (get('followText').textContent !== following) get('followText').textContent = following;
+    // หัวกลุ่มบอกว่าเปิดอะไรอยู่ คำเตือนของกลุ่มที่ย่อไว้ออกมาอยู่ใต้สถานะ
+    const on = (...names) => names.filter((name) => opt[name]).length;
+    const role = { leader: `หัวหน้า · ชั้น ${floorNow(opt)}`, member: 'ลูกทีม' }[opt.role];
+    const heads = {
+      run: [role || 'ปิดอยู่', !!role],
+      fight: on('checkAuto', 'priest', 'dash', 'lateLead') + (opt.role === 'member' && opt.follow ? 1 : 0) + (opt.hunt.length ? 1 : 0),
+      tank: opt.tank ? 1 + on('square', 'stallStand') + (opt.swapJob ? 1 : 0) : 0,
+      prep: opt.tank && opt.prep ? 1 + on('prepBuy') : 0,
+    };
+    const notes = { fight: [following, hunt.text], tank: [opt.tank ? tank.text : ''], prep: [prep.text] };
+    const alerts = [];
+    for (const group of root.querySelectorAll('.group')) {
+      const head = heads[group.dataset.group];
+      const [text, lit] = Array.isArray(head) ? head : [head ? `เปิด ${head}` : 'ปิดอยู่', !!head];
+      const label = group.querySelector('button small');
+      if (label.textContent !== text) label.textContent = text;
+      label.classList.toggle('on', lit);
+      if (group.classList.contains('shut') || get('box').classList.contains('small')) for (const note of notes[group.dataset.group] || []) alerts.push(...note.split(' · ').filter((part) => part.startsWith('⚠️') && !(status ?? get('status').textContent).includes(part.slice(3))));
+    }
+    if (get('alert').textContent !== alerts.join(' · ')) get('alert').textContent = alerts.join(' · ');
     if (get('last').textContent !== lastLeave) get('last').textContent = lastLeave;
     if (status !== undefined && get('status').textContent !== status) get('status').textContent = status;
   };
@@ -1431,9 +1811,12 @@
     } else if (here && lastPlace === LAB) lastPlace = here; // ออกไปแมพอื่น เข้าแล็บครั้งหน้าต้องนับเป็นรอบใหม่
     if (here === LAB && self.depths && (!bossChest() || bossChest().locked)) run.fought = true;
     stopAutoOutside(here, opt);
+    // ครบทั้งสองชั้นแล้วไม่ต้องเตรียมหรือซื้อของ และคืนค่าบอทเดิมก่อนออก
+    const preparing = prepStep(here, here === TOWN && opt.role && allFull() ? { ...opt, prep: false } : opt);
     if (here === LAB && opt.checkAuto) checkAuto();
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
     if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
+    if (!opt.role && here === LAB) { const out = outOfPotion(); if (out) return out; }
     if (!opt.role && opt.priest) {
       if (here !== LAB) return 'รอเข้าห้องแล็บ (ยังไม่เลือกหัวหน้าหรือลูกทีม)';
       const status = selfReviveStep(opt);
@@ -1443,7 +1826,7 @@
     if (!opt.role && opt.checkAuto) return here === LAB ? 'เช็ค Auto อยู่ในห้องแล็บ' : 'รอเข้าห้องแล็บ (เช็ค Auto อย่างเดียว)';
     if (!opt.role) return 'ปิดอยู่ เลือกหัวหน้าหรือลูกทีมเพื่อเริ่ม';
     if (here === LAB) return labStep(opt);
-    if (here === TOWN) return townStep(opt);
+    if (here === TOWN) return townStep(opt, preparing);
     return 'ไปยืนที่ Neon Sprawl ข้างดร.เวกาก่อน';
   };
   const tick = () => {
