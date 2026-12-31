@@ -51,8 +51,10 @@
     prepOutMs: 3000, // ยาหมดทั้งกระเป๋าและคลังต่อเนื่องนานเท่านี้ จึงออกจากดัน
     prepTries: 2, // ถอนของชิ้นเดิมไม่สำเร็จครบเท่านี้ เลิกลองในรอบนี้
     prepMaxWeight: 0.85, // ถอนแล้วกระเป๋าต้องไม่หนักเกินเท่านี้ (90% เกมไม่ให้โจมตี)
-    shopPriceMs: 10000, // ซื้อของ: รอราคาตลาดกลางนานเท่านี้
-    shopSettleMs: 1500, // ราคาตลาดมาแล้วรอให้นิ่งก่อนเลือกของ
+    botReadyMs: 3000, // เห็นช่องตั้งค่าบอทแล้วรอค่าจากเซิร์ฟเวอร์เท่านี้ก่อนกด
+    divineRetryMs: 3000,
+    shopPriceMs: 15000, // ซื้อของ: รอราคาตลาดกลางนานเท่านี้
+    shopSettleMs: 3000, // ราคาตลาดมาแล้วรอให้นิ่งก่อนเลือกของ
     shopArriveMs: 12000, // กดซื้อแล้วรอของเข้ากระเป๋าเท่านี้ (เกมเองรอคำตอบ 10 วินาที)
     shopRetryMs: 60000, // ซื้อไม่ได้เพราะราคาหรือเงิน ลองใหม่ทุกเท่านี้
     shopMaxTimes: 3, // ซื้อของชิ้นเดิมไม่เกินเท่านี้ใน shopWindowMs
@@ -544,8 +546,11 @@
     opt.hunt = Array.isArray(saved.hunt) ? saved.hunt.filter((job) => JOBS.some(([id]) => id === job)) : [];
     opt.squareMs = CFG.tankSquareGoMs.includes(saved.squareMs) ? saved.squareMs : CFG.tankSquareGoMs.at(-1);
     opt.swapFew = Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(saved.swapFew)) || CFG.tankFewer));
-    opt.potionAmount = amount(saved.potionAmount, 200, 5000); // ถอนยา Yellow, Blue ทีละกี่ขวด
-    opt.buffAmount = amount(saved.buffAmount, 5, 100); // ถอน Berserk, Divine, ใบเคลือบ ทีละกี่ชิ้น
+    opt.refill = {}; // ของแต่ละอย่าง: เหลือเท่านี้เริ่มเติม (0 = หมดก่อน) และเติมครั้งละเท่าไร ใช้ทั้งตอนซื้อและตอนถอน
+    for (const item of PREP) {
+      const own = saved.refill?.[item.id] || {};
+      opt.refill[item.id] = { low: Math.max(0, Math.min(item.max, Math.round(Number(own.low ?? item.low)) || 0)), amount: amount(own.amount, item.amount, item.max) };
+    }
     opt.swapJob = typeof saved.swapJob === 'string' && saved.swapJob !== 'templar' ? saved.swapJob : ''; // '' = ไม่สลับอาชีพ
     opt.payRevive = !!role; // หัวหน้าและลูกทีม: ตายหมดตี้แล้วจ่าย Silver เกิดเองเสมอ
     // ยังไม่เคยตั้ง: เปิดไว้เมื่อใช้ toggle อื่นอยู่ ปิดทุกอย่างไว้ก็ไม่ไปยุ่งกับ Auto
@@ -1179,15 +1184,17 @@
   // ---- เตรียมของก่อนลงดัน (Templar) ----
   // ก่อนเข้าดันเป็น Templar, ให้บอทของเกมใช้ Divine Scroll ใบเคลือบธาตุมืด และยา, ของชิ้นไหนหมดถอนจากคลังมาเติม
   // คลังหมดจึงซื้อที่ร้าน Silver เฉพาะเมื่อเปิด toggle ซื้อเพิ่ม ทั้ง 5 อย่างสำคัญเท่ากัน ชิ้นไหนหมดและเติมไม่ได้: ไม่ลงดัน ถ้าอยู่ในดันและในคลังก็หมด (ซื้อไม่ได้ด้วย): ออก
-  // buy: ซื้อครั้งละกี่ชิ้น cap: ราคาต่อชิ้นสูงสุดที่ยอมซื้อ (1.5 เท่าของราคาวันที่ 30 ธ.ค. 2026)
+  // direct: เปิดซื้อเพิ่มไว้แล้วซื้อได้เลย ไม่ต้องดูคลังก่อน ซื้อไม่ได้จึงถอนจากคลัง
+  // low, amount: ค่าเริ่มต้นของช่องที่ผู้ใช้ตั้ง (เหลือเท่าไรเริ่มเติม เติมครั้งละเท่าไร) max: ใส่ได้สูงสุด ร้านขายครั้งละไม่เกิน 9,999
+  // cap: ราคาต่อชิ้นสูงสุดที่ยอมซื้อ (1.5 เท่าของราคาวันที่ 30 ธ.ค. 2026)
   const PREP = [
-    { id: 'yellow_potion', name: 'Yellow', weight: 0.1, potion: true, buy: 200, cap: 90 },
-    { id: 'blue_potion', name: 'Blue', weight: 0.1, potion: true, buy: 200, cap: 150 },
-    { id: 'berserk_potion', name: 'Berserk', weight: 1, level: 85, buff: 'haste', buy: 5, cap: 3750 },
-    { id: 'divine_scroll', name: 'Divine', weight: 1, buff: 'divinescroll', buy: 1, cap: 57000 },
-    { id: 'weapon_coat_dark', name: 'เคลือบมืด', weight: 1, buff: 'wcoat_dark', buy: 5, cap: 1200 },
+    { id: 'yellow_potion', name: 'Yellow', weight: 0.1, low: 200, amount: 5000, max: 9999, cap: 90, direct: true },
+    { id: 'blue_potion', name: 'Blue', weight: 0.1, low: 0, amount: 200, max: 9999, cap: 150 },
+    { id: 'berserk_potion', name: 'Berserk', weight: 1, level: 85, buff: 'haste', low: 0, amount: 5, max: 100, cap: 3750 },
+    { id: 'divine_scroll', name: 'Divine', weight: 1, buff: 'divinescroll', low: 0, amount: 1, max: 100, cap: 57000 },
+    { id: 'weapon_coat_dark', name: 'เคลือบมืด', weight: 1, buff: 'wcoat_dark', low: 0, amount: 5, max: 100, cap: 1200 },
   ];
-  const prep = { place: '', at: 0, setAt: 0, classAt: 0, tries: {}, sentAt: 0, waiting: '', askedAt: 0, text: '', stop: '', out: '', outAt: 0 };
+  const prep = { place: '', at: 0, setAt: 0, classAt: 0, tries: {}, sentAt: 0, waiting: '', askedAt: 0, had: 0, text: '', stop: '', out: '', outAt: 0 };
   // ช่องตั้งค่าบอทของเกมอยู่ในหน้าตลอดแม้หน้าต่างบอทปิด กดแล้วเกมบันทึกเอง เรียงตามลำดับที่ต้องกดตอนเปิด
   const checkbox = (find) => ({ get: () => find()?.checked, set: (on) => { const el = find(); if (el && !el.disabled && el.checked !== on) el.click(); } });
   const BOT = {
@@ -1197,17 +1204,26 @@
       set: (value) => $(`#bot-coat-weapon-element [data-element="${value}"]`)?.click(),
     },
     coat: { want: true, ...checkbox(() => document.getElementById('bot-coat-weapon')) },
-    divine: { want: true, ...checkbox(() => document.getElementById('bot-divine')) },
     hp: { want: true, ...checkbox(() => document.getElementById('bot-potion-enabled')) },
     yellow: { want: true, ...checkbox(() => [...document.querySelectorAll('.bot-potion-tiers label')].find((label) => label.querySelector('img')?.getAttribute('src')?.includes('yellow_potion'))?.querySelector('input')) },
     sp: { want: true, ...checkbox(() => document.getElementById('bot-sp-enabled')) },
     aspd: { want: true, ...checkbox(() => document.getElementById('bot-aspd-potion-enabled')) },
+  };
+  // เกมวาดช่องด้วยค่าที่จำในเครื่องก่อน (อาจเป็นของตัวละครอื่น) แล้วค่าของตัวนี้จากเซิร์ฟเวอร์ตามมา
+  // กดเร็วไปค่าของตัวอื่นจะถูกบันทึกทับ จึงรอให้ช่องขึ้นครบเวลาก่อน นับใหม่เมื่อเปลี่ยนตัว
+  const bot = { id: '', seenAt: 0 };
+  const botReady = () => {
+    if (bot.id !== self.id) Object.assign(bot, { id: self.id, seenAt: 0 });
+    if (!document.getElementById('bot-divine')) return false;
+    bot.seenAt ||= Date.now();
+    return Date.now() - bot.seenAt >= CFG.botReadyMs;
   };
   // จำค่าเดิมของผู้ใช้ไว้ในเครื่อง รีเฟรชหน้ากลางคันก็ยังคืนได้
   const BOT_STORE = 'labLoop.bot.v1';
   const readBot = () => { try { return JSON.parse(localStorage.getItem(BOT_STORE)) || {}; } catch { return {}; } };
   const writeBot = (all) => { try { localStorage.setItem(BOT_STORE, JSON.stringify(all)); return true; } catch { return false; } };
   const useBot = () => {
+    if (!botReady()) return false;
     const names = Object.keys(BOT);
     if (names.some((name) => BOT[name].get() === undefined)) return false;
     if (names.every((name) => BOT[name].get() === BOT[name].want)) return true;
@@ -1223,17 +1239,40 @@
   const restoreBot = () => {
     const all = readBot();
     const old = all[self.id];
-    if (!old) return;
+    if (!old || !botReady()) return;
     const names = Object.keys(BOT).reverse();
     if (names.some((name) => BOT[name].get() === undefined)) return;
     for (const name of names) if (name in old && BOT[name].get() === BOT[name].want && old[name] !== BOT[name].want) BOT[name].set(old[name]);
     delete all[self.id]; writeBot(all);
   };
+  // Divine: เปิดหัวหน้าหรือลูกทีมอยู่ให้บอทของเกมใช้เอง ทุกอาชีพ ปิดแล้วปิดให้ กันลืม
+  // ช่องหลุดเป็นปิดระหว่างใช้ (เช่นเกมวาดช่องใหม่) เปิดคืนให้ จำว่าเราเปิดไว้ รีเฟรชหน้ากลางคันก็ยังปิดให้ได้
+  const DIVINE_STORE = 'labLoop.divine.v1';
+  const divineBox = checkbox(() => document.getElementById('bot-divine'));
+  const divine = { setAt: 0, text: '' };
+  const divineStep = (use) => {
+    const now = Date.now();
+    divine.text = '';
+    if (!self.id) return '';
+    let all;
+    try { all = JSON.parse(localStorage.getItem(DIVINE_STORE)) || {}; } catch { all = {}; }
+    const keep = () => { try { localStorage.setItem(DIVINE_STORE, JSON.stringify(all)); } catch {} };
+    if (!use) {
+      if (all[self.id] && botReady()) { divineBox.set(false); if (divineBox.get() === false) { delete all[self.id]; keep(); } }
+      return '';
+    }
+    if (!botReady()) { divine.text = '📜 Divine: รอช่องตั้งค่าบอทของเกม'; return bot.seenAt ? 'ตั้งบอทให้ใช้ Divine' : ''; }
+    if (!all[self.id]) { all[self.id] = true; keep(); }
+    if (!divineBox.get() && now - divine.setAt > CFG.divineRetryMs) { divineBox.set(true); divine.setAt = now; }
+    divine.text = !divineBox.get() ? '⚠️ เปิด Divine ในบอทของเกมไม่ได้'
+      : `📜 Divine อัตโนมัติเปิดอยู่${stock.known && !(stock.bag.divine_scroll > 0) ? ' · ⚠️ ไม่มีใบในกระเป๋า' : ''}`;
+    return now - divine.setAt < CFG.prepSaveMs ? 'ตั้งบอทให้ใช้ Divine' : ''; // รอเกมบันทึกก่อนย้ายแมพ
+  };
   const say = (data) => { if (socket?.readyState !== NativeWebSocket.OPEN) return false; socket.send(JSON.stringify(data)); return true; };
   // ---- ซื้อที่ร้าน Silver เมื่อคลังหมด ----
   // ใช้หน้าต่างร้านของเกม: เปิดร้าน แท็บซื้อของ รอราคาตลาดกลาง เลือกของ ตรวจตะกร้ากับราคา กดยืนยันครั้งเดียว รอของเข้ากระเป๋า
   // กดแล้วของไม่เข้า ห้ามกดซ้ำ จนกว่าของจะเข้าหรือผู้ใช้ปิดเปิด toggle ใหม่
-  const shop = { item: '', at: 0, pricedAt: 0, pressedAt: 0, opened: false, fails: {}, bought: {} };
+  const shop = { item: '', at: 0, pricedAt: 0, pressedAt: 0, opened: false, had: 0, want: 0, shrunk: false, fails: {}, bought: {} };
   const shopEl = (id) => document.getElementById(`merchant-${id}`);
   const basket = () => [...document.querySelectorAll('#merchant-buy-basket-items .sale-row')];
   const number = (text) => Number(text.replace(/,/g, ''));
@@ -1250,28 +1289,30 @@
   // เลิกซื้อกลางคัน กดยืนยันไปแล้วแต่ยังไม่เห็นของ ต้องจำไว้ไม่ให้กดซ้ำ
   const stopShop = () => {
     if (!shop.item) return;
-    if (shop.pressedAt) shop.fails[shop.item] = { why: 'ซื้อแล้วยังไม่เห็นของเข้ากระเป๋า ไม่กดซ้ำ', until: Infinity };
+    if (shop.pressedAt) shop.fails[shop.item] = { why: 'ซื้อแล้วยังไม่เห็นของเข้ากระเป๋า ไม่กดซ้ำ', until: Infinity, had: shop.had };
     closeShop();
   };
-  const failShop = (item, why, until = Date.now() + CFG.shopRetryMs) => { shop.fails[item.id] = { why, until }; closeShop(); };
+  const failShop = (item, why, until = Date.now() + CFG.shopRetryMs) => { shop.fails[item.id] = { why, until, had: shop.item ? shop.had : stock.bag[item.id] || 0 }; closeShop(); };
   // คืนข้อความเมื่อกำลังซื้อ คืน '' เมื่อซื้อไม่ได้ (เหตุผลอยู่ใน warn) หรือกำลังซื้อชิ้นอื่นอยู่
-  const buyStep = (item, room, warn) => {
+  const buyStep = (item, amount, room, warn) => {
     const now = Date.now();
     if (shop.item && shop.item !== item.id) return `รอซื้อ ${item.name}`;
+    const empty = item.direct ? '' : 'คลังหมด ';
+    const count = stock.bag[item.id] || 0;
     const failed = shop.fails[item.id];
-    if (failed && now < failed.until) { warn(`คลังหมด ${failed.why}`); return ''; }
-    const fail = (why, until) => { failShop(item, why, until); warn(`คลังหมด ${why}`); return ''; };
+    if (failed && now < failed.until) { warn(`${empty}${failed.why}`); return ''; }
+    const fail = (why, until) => { failShop(item, why, until); warn(`${empty}${why}`); return ''; };
     if (self.deadUntil && !shop.pressedAt) { shop.at = now; return `รอเกิดก่อนซื้อ ${item.name}`; }
     const windowEl = shopEl('window');
     if (!shop.item) {
       const menu = $('[data-toggle="merchant-window"]');
       if (!menu || menu.hidden || !windowEl) return fail('ซื้อที่นี่ได้เฉพาะ Premium');
-      if (self.maxSlots && self.slots >= self.maxSlots) return fail('กระเป๋าเต็ม ซื้อไม่ได้');
-      if (room < item.buy) return fail('กระเป๋าหนัก ซื้อไม่ได้');
+      if (!count && self.maxSlots && self.slots >= self.maxSlots) return fail('กระเป๋าเต็ม ซื้อไม่ได้');
+      if (room < Math.min(amount, 50)) return fail('กระเป๋าหนัก ซื้อไม่ได้');
       if ((shop.bought[item.id] || []).filter((at) => now - at < CFG.shopWindowMs).length >= CFG.shopMaxTimes) return fail(`ซื้อไป ${CFG.shopMaxTimes} ครั้งใน 10 นาทีแล้ว`);
       if (shown(windowEl) || basket().length) return 'รอปิดหน้าต่างร้านค้าและล้างตะกร้า'; // ผู้ใช้กำลังใช้ร้านอยู่
       menu.click();
-      Object.assign(shop, { item: item.id, at: now, pricedAt: 0, pressedAt: 0, opened: true });
+      Object.assign(shop, { item: item.id, at: now, pricedAt: 0, pressedAt: 0, opened: true, had: count, want: Math.min(amount, room), shrunk: false }); // กระเป๋ารับไม่ครบ ซื้อเท่าที่รับได้
       return `เปิดร้าน Silver ซื้อ ${item.name}`;
     }
     if (shop.pressedAt) {
@@ -1285,6 +1326,9 @@
     // ของที่มาจากตลาดกลางอย่างเดียวกดได้เมื่อราคาตลาดมาแล้ว เกมถามราคาทุกอย่างพร้อมกัน จึงใช้บอกว่าราคาตลาดมาหรือยัง
     const row = $(`[data-item-detail="merchant-buy-item:${item.id}"]`);
     const market = [...document.querySelectorAll('#merchant-stock-items .merchant-shelf-item')].some((el) => !el.disabled);
+    // ยังมีรายการที่ขึ้น "กำลังถามราคา…" แปลว่าราคาตลาดมายังไม่ครบ รอต่อจนครบเวลา
+    const asking = [...document.querySelectorAll('#merchant-stock-items .merchant-shelf-item:disabled small')].some((el) => el.textContent.trim().endsWith('…'));
+    if (asking && now - shop.at < CFG.shopPriceMs) { shop.pricedAt = 0; return `รอราคาตลาด ${item.name}`; }
     if (!market || !row || row.disabled) {
       shop.pricedAt = 0;
       if (now - shop.at < CFG.shopPriceMs) return `รอราคาตลาด ${item.name}`;
@@ -1296,7 +1340,7 @@
     if (!basket().length) row.click();
     const input = basket()[0]?.querySelector('input');
     if (!input) return fail('ใส่ตะกร้าไม่ได้');
-    const want = Math.min(item.buy, Number(input.max) || item.buy);
+    const want = Math.min(shop.want, Number(input.max) || shop.want);
     if (Number(input.value) !== want) { input.value = String(want); input.dispatchEvent(new Event('change', { bubbles: true })); }
     // ตรวจครั้งสุดท้ายแล้วกดในจังหวะเดียวกัน ราคาเปลี่ยนระหว่างนั้นไม่ได้
     const rows = basket();
@@ -1308,6 +1352,9 @@
     const price = number(total[1]) / pieces;
     if (!(price > 0 && price <= item.cap)) return fail(`ราคาชิ้นละ ${Math.ceil(price).toLocaleString('en-US')} เกิน ${item.cap.toLocaleString('en-US')} จึงไม่ซื้อ`);
     const confirm = shopEl('buy-confirm');
+    // Silver ไม่พอซื้อเต็มจำนวน ลดเหลือเท่าที่ซื้อไหวหนึ่งครั้ง
+    const can = Math.floor((self.silver || 0) / price);
+    if (confirm?.disabled && !shop.shrunk && can >= 1 && can < want) { shop.shrunk = true; shop.want = can; return `Silver พอซื้อ ${item.name} ${can}`; }
     if (!confirm || confirm.disabled) return fail(`Silver ไม่พอ (ต้องใช้ ${total[1]})`);
     shop.pressedAt = now;
     (shop.bought[item.id] ||= []).push(now);
@@ -1321,6 +1368,15 @@
     if (prep.waiting && prep.waiting !== item.id) return '';
     if (prep.waiting && now - prep.sentAt < CFG.prepWaitMs) return `ถอน ${item.name} จากคลัง`;
     prep.waiting = '';
+    const room = self.maxWeight ? Math.floor((self.maxWeight * CFG.prepMaxWeight - self.weight) / item.weight) : Infinity;
+    const amount = opt.refill[item.id].amount;
+    if (item.direct && opt.prepBuy) {
+      let no = '';
+      const buying = buyStep(item, amount, room, (text) => { no = text; });
+      if (buying) return buying;
+      const tell = warn;
+      warn = (text) => tell(`${no}, ${text}`); // ซื้อไม่ได้ ลองถอนจากคลังแทน
+    }
     if ((prep.tries[item.id] || 0) >= CFG.prepTries) { warn('ถอนจากคลังไม่สำเร็จ'); return ''; }
     // เกมให้เปิดคลังนอกเมือง Aurelia ได้เฉพาะ Premium ปุ่มคลังของเกมจะซ่อนไว้ถ้าใช้ไม่ได้
     const menu = $('[data-toggle="storage-window"]');
@@ -1332,16 +1388,15 @@
       warn('อ่านของในคลังไม่ได้'); return '';
     }
     const have = stock.vault[item.id] || 0;
-    const room = self.maxWeight ? Math.floor((self.maxWeight * CFG.prepMaxWeight - self.weight) / item.weight) : Infinity;
     if (have <= 0) {
-      if (opt.prepBuy) return buyStep(item, room, warn);
+      if (opt.prepBuy && !item.direct) return buyStep(item, amount, room, warn);
       warn('ในคลังก็หมด'); return '';
     }
-    if (self.maxSlots && self.slots >= self.maxSlots) { warn('กระเป๋าเต็ม ถอนไม่ได้'); return ''; }
-    const quantity = Math.min(item.potion ? opt.potionAmount : opt.buffAmount, have, room);
+    if (!stock.bag[item.id] && self.maxSlots && self.slots >= self.maxSlots) { warn('กระเป๋าเต็ม ถอนไม่ได้'); return ''; }
+    const quantity = Math.min(amount, have, room);
     if (!(quantity >= 1)) { warn('กระเป๋าหนัก ถอนไม่ได้'); return ''; }
     if (say({ type: 'withdraw', item: item.id, quantity })) {
-      prep.waiting = item.id; prep.sentAt = now; prep.tries[item.id] = (prep.tries[item.id] || 0) + 1;
+      prep.waiting = item.id; prep.had = stock.bag[item.id] || 0; prep.sentAt = now; prep.tries[item.id] = (prep.tries[item.id] || 0) + 1;
     }
     return `ถอน ${item.name} ${quantity} จากคลัง`;
   };
@@ -1364,7 +1419,7 @@
       else { changeJob(TANK); warns.push('เปลี่ยนเป็น Templar ไม่ได้'); }
     } else prep.classAt = 0;
     // ตั้งเฉพาะช่วงแรกของแต่ละแมพ หลังจากนั้นผู้ใช้ปรับเองได้
-    if (settling && !useBot() && now - prep.at > CFG.prepWaitMs) warns.push('ตั้งค่าบอทของเกมไม่ได้');
+    if (settling && !useBot()) { if (now - prep.at > CFG.botReadyMs + CFG.prepWaitMs) warns.push('ตั้งค่าบอทของเกมไม่ได้'); else busy ||= 'ตั้งค่าบอทก่อนลงดัน'; }
     if (now - prep.setAt < CFG.prepSaveMs) busy ||= 'ตั้งค่าบอทก่อนลงดัน'; // รอเกมบันทึกก่อนย้ายแมพ
     const counts = [];
     const stops = [];
@@ -1372,22 +1427,25 @@
     if (!stock.known) { if (settling && here === TOWN) busy ||= 'รอข้อมูลกระเป๋า'; if (busy !== 'รอข้อมูลกระเป๋า') counts.push('รอข้อมูลกระเป๋า'); }
     else for (const item of PREP) {
       const count = stock.bag[item.id] || 0;
-      if (count > 0 && prep.waiting === item.id) prep.waiting = '';
-      if (count > 0) { if (shop.item === item.id) closeShop(); delete shop.fails[item.id]; } // ของเข้าแล้ว
+      if (prep.waiting === item.id && count > prep.had) prep.waiting = '';
+      if (shop.item === item.id && count > shop.had) closeShop(); // ของเข้าแล้ว
+      if (count > shop.fails[item.id]?.had) delete shop.fails[item.id];
+      // เหลือน้อยเริ่มเติมเลยโดยยังเล่นต่อได้ จบดันแล้วไม่เปิดร้านทับตอนเปิดหีบ ไปเติมก่อนเข้ารอบใหม่
+      const low = count > 0 && (shop.item === item.id || (count <= opt.refill[item.id].low && !(here === LAB && (run.ended || labEnded()))));
       let why = '';
       // บัฟยังมีเวลาเหลือ (ครั้งละ 30 นาที) ระหว่างอยู่ในดันยังไม่นับว่าขาด แต่ก่อนเข้ารอบใหม่ต้องมีในกระเป๋าครบ
       const active = here === LAB && !!item.buff && !!(self.statuses || []).some?.((status) => status?.id === item.buff && status.until > now + grand.clock);
       if (count <= 0 && active && shop.item !== item.id) why = 'บัฟยังอยู่';
-      else if (count <= 0) {
+      else if (count <= 0 || low) {
         const wait = refill(item, opt, (text) => { why = text; });
         busy ||= wait;
-        if (!(item.level && self.level < item.level)) { // เลเวลไม่ถึงใช้ไม่ได้อยู่แล้ว ไม่นับ
+        if (count <= 0 && !(item.level && self.level < item.level)) { // เลเวลไม่ถึงใช้ไม่ได้อยู่แล้ว ไม่นับ
           if (!wait && why) stops.push(`${item.name} หมด (${why})`);
           // รู้แน่ทั้งกระเป๋าและคลังเท่านั้น เปิดซื้อเพิ่มไว้ต้องซื้อไม่ได้ด้วย
           if (stock.vault && !(stock.vault[item.id] > 0) && (!opt.prepBuy || (!wait && why))) outs.push(item.name);
         }
       }
-      counts.push(count > 0 ? `${item.name} ${count}` : `${why === 'บัฟยังอยู่' ? '' : '⚠️ '}${item.name} หมด${why ? ` (${why})` : ''}`);
+      counts.push(count > 0 ? `${why ? '⚠️ ' : ''}${item.name} ${count.toLocaleString('en-US')}${why ? ` (เติมไม่ได้: ${why})` : ''}` : `${why === 'บัฟยังอยู่' ? '' : '⚠️ '}${item.name} หมด${why ? ` (${why})` : ''}`);
     }
     prep.stop = stops.join(', ');
     prep.out = outs.join(', ');
@@ -1565,7 +1623,7 @@
       input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s}
       input[type=checkbox]:checked{background:#2a9d5c} input[type=checkbox]:checked::after{left:18px}
       input[type=checkbox]:focus-visible{outline:2px solid #8cf} input[type=number]{width:44px;background:#0c111b;color:#eef;border:1px solid #3a4d68;border-radius:4px}
-      #wipeLimit,#followDist,#swapFew{width:36px} #potionAmount{width:52px} #buffAmount{width:40px}
+      #wipeLimit,#followDist,#swapFew{width:36px} .stock{display:grid;grid-template-columns:1fr 62px 62px;gap:3px 6px;align-items:center;margin-bottom:4px} .stock input{width:100%;box-sizing:border-box}
       .swap{display:flex;align-items:center;gap:6px;white-space:nowrap} .hunt .swap select{flex:1;min-width:0;margin:0}
       .grow{flex:1} .count{margin-right:8px;color:#ffd86b;font-variant-numeric:tabular-nums}
       .update{display:block;width:100%;margin-top:6px;padding:4px 6px;font:inherit;color:#cfe0f5;background:#22304a;border:1px solid #3a4d68;border-radius:6px;cursor:pointer}
@@ -1596,11 +1654,12 @@
       .small>:not(.head,.status,#alert){display:none!important}</style>
       <div class="box" id="box"><div class="head"><span class="grow">🧬 Lab Loop</span><button type="button" id="fold"></button></div>
       <section class="group" data-group="run"><button type="button"><span class="grow">ลงดัน</span><small></small></button><div>
-      <label>👑 หัวหน้า<input type="checkbox" id="leader"></label>
-      <label>ลูกทีม<input type="checkbox" id="member"></label>
+      <label title="เปิดแล้วตั้งบอทของเกมให้ใช้ Divine Scroll เอง ปิดแล้วปิดให้">👑 หัวหน้า<input type="checkbox" id="leader"></label>
+      <label title="เปิดแล้วตั้งบอทของเกมให้ใช้ Divine Scroll เอง ปิดแล้วปิดให้">ลูกทีม<input type="checkbox" id="member"></label>
       <div class="tabs" id="floors" role="group" aria-label="ชั้นที่หัวหน้าพาเข้า"><button type="button" data-floor="1">ชั้น 1</button><button type="button" data-floor="2">ชั้น 2</button></div>
       <div class="last" id="runs" title="ของตัวละครนี้ตัวเดียว นับใหม่วันจันทร์ เที่ยงคืน ชั้นที่เลือกเหลือ 0 หัวหน้าจะพาไปอีกชั้นที่ยังเหลือเอง ครบทั้งสองชั้นจะออกไปหน้าเลือกตัวละคร"></div>
       <div class="note" id="payNote">💰 ตายหมดตี้จะกดเกิดจุดเดิมเอง เสีย Silver ของตัวนี้</div>
+      <div class="last" id="divineText"></div>
       <label for="wipeLeave"><span class="grow">ตายหมดตี้ครบ <input type="number" id="wipeLimit" min="1" max="99" aria-label="ตายหมดตี้กี่ครั้งจึงออก"> ครั้ง ออก</span><b class="count" id="wipeCount" title="จำนวนครั้งที่ตายหมดตี้ในรอบนี้"></b><input type="checkbox" id="wipeLeave"></label>
       </div></section>
       <section class="group" data-group="fight"><button type="button"><span class="grow">ต่อสู้</span><small></small></button><div>
@@ -1622,9 +1681,9 @@
         <select id="swapJob" aria-label="อาชีพที่จะเปลี่ยนไปเมื่อมอนเหลือน้อย"></select></div><small id="tankText"></small></div>
       </div></section>
       <section class="group" data-group="prep"><button type="button"><span class="grow">เตรียมของ</span><small></small></button><div>
-      <label id="prepRow" title="เปิด: ก่อนลงดันเปลี่ยนเป็น Templar ให้บอทของเกมใช้ Divine Scroll ใบเคลือบอาวุธธาตุมืด และยา Yellow, Blue, Berserk ชิ้นไหนหมดถอนจากคลังมาเติม (ที่ Neon ต้องมี Premium เกมคิดค่าเปิดคลัง 100-500 Silver ตามเลเวล) ต้องมีครบทั้ง 5 อย่าง ชิ้นไหนหมดและเติมไม่ได้จะหยุดลงดัน ถ้าอยู่ในดัน บัฟหมดแล้วและเติมไม่ได้จะออกเลย (บอสตายแล้วเปิดหีบก่อน) เลิกใช้แล้วคืนค่าบอทเดิมให้">🧪 เตรียมของก่อนลงดัน<input type="checkbox" id="prep"></label>
-      <label id="buyRow" title="เปิด: ถอนจากคลังก่อนเสมอ ในคลังไม่มีแล้วจึงเปิดร้าน Silver แท็บซื้อของ รอราคาตลาดกลาง แล้วซื้อเฉพาะชิ้นที่หมด ครั้งละ Yellow, Blue 200 Berserk, เคลือบมืด 5 Divine 1 ไม่ซื้อถ้าชิ้นละเกิน Yellow 90 Blue 150 Berserk 3,750 เคลือบมืด 1,200 Divine 57,000 Silver กดซื้อแล้วของไม่เข้าจะไม่กดซ้ำ ที่ Neon และในดันต้องมี Premium">🛒 ซื้อเพิ่มถ้าคลังหมด<input type="checkbox" id="prepBuy"></label>
-      <div class="hunt" id="prepBox"><div class="swap" title="หมดแล้วถอนจากคลังทีละเท่านี้ ยาคือ Yellow, Blue บัฟคือ Berserk, Divine, ใบเคลือบมืด">ถอนยา <input type="number" id="potionAmount" min="1" max="5000" aria-label="ถอนยา Yellow และ Blue ทีละกี่ขวด"> บัฟ <input type="number" id="buffAmount" min="1" max="100" aria-label="ถอน Berserk Divine และใบเคลือบมืด ทีละกี่ชิ้น"></div><small id="prepText"></small></div>
+      <label id="prepRow" title="เปิด: ก่อนลงดันเปลี่ยนเป็น Templar ให้บอทของเกมใช้ Divine Scroll ใบเคลือบอาวุธธาตุมืด และยา Yellow, Blue, Berserk ชิ้นไหนหมดถอนจากคลังมาเติม (ที่ Neon ต้องมี Premium เกมคิดค่าเปิดคลัง 100-500 Silver ตามเลเวล) ต้องมีครบทั้ง 5 อย่าง ชิ้นไหนหมดและเติมไม่ได้จะหยุดลงดัน ถ้าอยู่ในดัน บัฟหมดแล้วและเติมไม่ได้จะออกเลย (บอสตายแล้วเปิดหีบก่อน) เลิกใช้แล้วคืนค่าบอทเดิมให้ (Divine ปิดให้)">🧪 เตรียมของก่อนลงดัน<input type="checkbox" id="prep"></label>
+      <label id="buyRow" title="เปิด: Yellow เหลือถึงที่ตั้งไว้ซื้อที่ร้าน Silver เลย อย่างอื่นถอนจากคลังก่อน ในคลังไม่มีแล้วจึงเปิดร้าน Silver แท็บซื้อของ รอราคาตลาดกลาง แล้วซื้อตามจำนวนที่ตั้งด้านล่าง กระเป๋าหรือ Silver ไม่พอซื้อเท่าที่ได้ ไม่ซื้อถ้าชิ้นละเกิน Yellow 90 Blue 150 Berserk 3,750 เคลือบมืด 1,200 Divine 57,000 Silver กดซื้อแล้วของไม่เข้าจะไม่กดซ้ำ ที่ Neon และในดันต้องมี Premium">🛒 ซื้อเพิ่มถ้าคลังหมด<input type="checkbox" id="prepBuy"></label>
+      <div class="hunt" id="prepBox"><div class="stock" title="เหลือถึง: ในกระเป๋าเหลือเท่านี้หรือน้อยกว่าเริ่มเติม (0 คือหมดก่อน) เติมครั้งละ: จำนวนต่อครั้ง ใช้ทั้งตอนซื้อและตอนถอนจากคลัง"><span></span><span>เหลือถึง</span><span>เติมครั้งละ</span>${PREP.map((item) => `<span>${item.name}</span><input type="number" data-item="${item.id}" data-key="low" min="0" max="${item.max}" aria-label="${item.name} เหลือเท่าไรเริ่มเติม"><input type="number" data-item="${item.id}" data-key="amount" min="1" max="${item.max}" aria-label="${item.name} เติมครั้งละเท่าไร">`).join('')}</div><small id="prepText"></small></div>
       <div class="last" id="prepNote">ใช้กับ Templar เปิด 🛡️ Templar เดินซ้ายขวาก่อน</div>
       </div></section>
       <div class="status" id="status"></div>
@@ -1664,8 +1723,12 @@
     };
     for (const tab of root.querySelectorAll('#sides button')) tab.onclick = () => { save({ squareMs: Number(tab.dataset.ms) }); tab.blur(); render(); };
     get('swapFew').onchange = (e) => { save({ swapFew: Math.max(1, Math.min(CFG.tankFewerMax, Math.round(Number(e.target.value)) || CFG.tankFewer)) }); tank.stay = false; tank.swapAt = 0; e.target.blur(); render(); };
-    get('potionAmount').onchange = (e) => { save({ potionAmount: amount(e.target.value, 200, 5000) }); e.target.blur(); render(); };
-    get('buffAmount').onchange = (e) => { save({ buffAmount: amount(e.target.value, 5, 100) }); e.target.blur(); render(); };
+    for (const input of root.querySelectorAll('.stock input')) input.onchange = () => {
+      const { item, key } = input.dataset;
+      const refill = settings().refill;
+      if (input.value !== '') refill[item][key] = Number(input.value);
+      save({ refill }); input.blur(); render();
+    };
     get('wipeLimit').onchange = (e) => { save({ wipeLimit: Math.max(1, Math.min(99, Math.round(Number(e.target.value)) || CFG.wipeLimit)) }); e.target.blur(); render(); };
     get('followDist').onchange = (e) => { save({ followDist: Math.max(3, Math.min(60, Math.round(Number(e.target.value)) || CFG.followDist)) }); e.target.blur(); render(); };
     // bridge.js บอกเวอร์ชัน และบอกเมื่อ extension ถูกอัปเดตแล้วแต่หน้านี้ยังเป็นของเก่า
@@ -1757,7 +1820,7 @@
     get('prepRow').style.display = opt.tank ? '' : 'none';
     get('prepBox').style.display = get('buyRow').style.display = opt.tank && opt.prep ? '' : 'none';
     get('prepNote').style.display = opt.tank ? 'none' : '';
-    for (const name of ['potionAmount', 'buffAmount']) if (root.activeElement !== get(name)) get(name).value = opt[name];
+    for (const input of root.querySelectorAll('.stock input')) if (root.activeElement !== input) input.value = opt.refill[input.dataset.item][input.dataset.key];
     if (get('prepText').textContent !== prep.text) get('prepText').textContent = prep.text;
     if (get('tankText').textContent !== tank.text) get('tankText').textContent = tank.text;
     get('huntAdd').disabled = !self.id;
@@ -1770,6 +1833,7 @@
     const runsText = self.id ? `รอบที่เหลือสัปดาห์นี้ ${left.join(' · ')}` : '';
     if (get('runs').textContent !== runsText) get('runs').textContent = runsText;
     get('payNote').style.display = opt.role ? '' : 'none';
+    if (get('divineText').textContent !== divine.text) get('divineText').textContent = divine.text;
     if (root.activeElement !== get('wipeLimit')) get('wipeLimit').value = opt.wipeLimit;
     // เฉพาะลูกทีม
     get('followRow').style.display = opt.role === 'member' ? '' : 'none';
@@ -1812,7 +1876,9 @@
     if (here === LAB && self.depths && (!bossChest() || bossChest().locked)) run.fought = true;
     stopAutoOutside(here, opt);
     // ครบทั้งสองชั้นแล้วไม่ต้องเตรียมหรือซื้อของ และคืนค่าบอทเดิมก่อนออก
-    const preparing = prepStep(here, here === TOWN && opt.role && allFull() ? { ...opt, prep: false } : opt);
+    const finished = here === TOWN && !!opt.role && allFull();
+    const settingDivine = divineStep(!!opt.role && !finished);
+    const preparing = prepStep(here, finished ? { ...opt, prep: false } : opt) || settingDivine;
     if (here === LAB && opt.checkAuto) checkAuto();
     // ไม่ได้เลือกหัวหน้าหรือลูกทีม จะเกิดเองหรือชุบเพื่อนให้อย่างเดียว ไม่ทำขั้นตอนอื่น
     if (here === LAB) { const me = position(); if (me) track(self.id, me.x, me.y); }
